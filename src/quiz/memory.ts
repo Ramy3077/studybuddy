@@ -22,6 +22,8 @@ const CEILING: [number, number][] = [[0.4, 0.15], [0.6, 0.25], [0.8, 0.35], [0.9
 /** We never see when a topic was studied before its first question; assume two weeks earlier. */
 const UNSEEN_GAP_DAYS = 14;
 const LAPSE = 0.5;
+/** Answers closer together than this are one sitting: several misses in it are one lapse, not many. */
+const SITTING_DAYS = 0.5;
 const MIN_S = 0.5;
 const MAX_S = 365;
 
@@ -80,16 +82,19 @@ const grow = (s: number, g: number, p: number) => clampS(s * (1 + g * (1 - p)));
 /** Work through a concept's answers, oldest first. `now` only matters when there are none. */
 export function fitMemory(reviews: Review[], now: number): Memory {
   const m: Memory = { particles: prior(), last: now - UNSEEN_GAP_DAYS * DAY_MS, n: 0, expectedCorrect: 0, actualCorrect: 0 };
+  let lapsedAt = -Infinity;
   for (const r of [...reviews].sort((a, b) => a.at - b.at)) {
     const first = m.n === 0;
     const gap = first ? UNSEEN_GAP_DAYS : (r.at - m.last) / DAY_MS;
+    const newLapse = !r.correct && (r.at - lapsedAt) / DAY_MS >= SITTING_DAYS;
+    if (newLapse) lapsedAt = r.at;
     let predicted = 0;
     const next = m.particles.map(({ w, s, g, c }) => {
       const kept = retention(gap, s);
       const pCorrect = Math.min(0.99, Math.max(0.01, r.guess + (1 - r.guess) * c * kept));
       predicted += w * pCorrect;
       // The first answer sets the starting point rather than extending it.
-      const s2 = r.correct ? (first ? s : grow(s, g, kept)) : clampS(s * LAPSE);
+      const s2 = r.correct ? (first ? s : grow(s, g, kept)) : newLapse ? clampS(s * LAPSE) : s;
       return { w: w * (r.correct ? pCorrect : 1 - pCorrect), s: s2, g, c };
     });
     m.particles = normalise(next);

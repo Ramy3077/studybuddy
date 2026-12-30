@@ -79,7 +79,8 @@ export function roughly(p: number): string {
 
 function outlookOf(e: Estimate | null): Outlook {
   if (!e) return 'unknown';
-  return e.mean >= 0.7 ? 'likely' : e.mean >= 0.4 ? 'unsure' : 'unlikely';
+  const shown = Math.round(e.mean * 20) * 5; // the figure on screen, so equal figures get equal labels
+  return shown >= 70 ? 'likely' : shown >= 40 ? 'unsure' : 'unlikely';
 }
 
 const ago = (ms: number) => {

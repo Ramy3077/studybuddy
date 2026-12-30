@@ -1,7 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-const SESSION = 10;
-const MODULE = 'ml';
+const SET_SIZE = 10;
 
 const state = {
   token: localStorage.getItem('sb_token') || null,
@@ -11,6 +10,8 @@ const state = {
   answered: false,
   lastAnswer: '',
   session: null,
+  module: localStorage.getItem('sb_module') || 'ml',
+  modules: [],
 };
 
 function safeParse(s, fallback) { try { return s ? JSON.parse(s) : fallback; } catch { return fallback; } }
@@ -66,7 +67,7 @@ async function api(path, opts = {}) {
   if (state.token) headers.authorization = `Bearer ${state.token}`;
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   const body = await res.json().catch(() => null);
-  if (res.status === 401) { logout(); throw new Error('Session expired. Please sign in again.'); }
+  if (res.status === 401 && state.token) { clearSession(); throw new Error('Session expired. Please sign in again.'); }
   if (!res.ok) throw new Error((body && body.error) || `Request failed (${res.status})`);
   return body;
 }
@@ -126,20 +127,27 @@ function setSession(token, user) {
   localStorage.setItem('sb_token', token); localStorage.setItem('sb_user', JSON.stringify(user));
   render();
 }
+/** End the session on the server too, so a copied token is useless afterwards. */
 function logout() {
+  if (state.token) fetch('/api/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${state.token}` }, keepalive: true }).catch(() => {});
+  clearSession();
+}
+function clearSession() {
+  stopTimer(); paper.data = null; paper.saves.clear();
   state.token = null; state.user = null; state.session = null; state.current = null;
   localStorage.removeItem('sb_token'); localStorage.removeItem('sb_user');
   render();
 }
 
 /* ============================ NAV ============================ */
-const SCREENS = ['auth', 'dashboard', 'quiz', 'progress', 'leaderboard', 'settings'];
+const SCREENS = ['auth', 'dashboard', 'quiz', 'exam', 'progress', 'leaderboard', 'settings'];
 function showScreen(name) {
   SCREENS.forEach((s) => { const node = $(`screen-${s}`); if (node) node.hidden = s !== name; });
   document.querySelectorAll('#nav .nav-link').forEach((b) => b.classList.toggle('active', b.dataset.nav === name));
   try {
     if (name === 'dashboard') loadDashboard();
     else if (name === 'quiz') enterQuiz();
+    else if (name === 'exam') loadExam();
     else if (name === 'progress') loadProgress();
     else if (name === 'leaderboard') loadLeaderboard();
     else if (name === 'settings') loadSettings();
@@ -158,48 +166,72 @@ function setGreeting() {
   $('screen-title').textContent = t;
 }
 function isGuest() { return !!(state.user && /@guest\.studybuddy\.invalid$/.test(state.user.email || '')); }
-function daysUntilExam() {
-  if (!state.settings.exam) return null;
-  const d = new Date(state.settings.exam + 'T00:00:00');
-  if (isNaN(d)) return null;
-  return Math.ceil((d - new Date()) / 86400000);
+
+/* ---- modules ---- */
+function moduleName() { return (state.modules.find((m) => m.slug === state.module) || {}).name || 'this module'; }
+async function loadModules() {
+  try {
+    const { modules, default: def } = await fetch('/api/modules').then((r) => r.json());
+    state.modules = modules.filter((m) => m.questions > 0 || m.slug === def);
+    if (!state.modules.some((m) => m.slug === state.module)) state.module = def;
+  } catch { state.modules = []; }
+  const sel = $('module-select'); sel.innerHTML = '';
+  state.modules.forEach((m) => sel.appendChild(el('option', { value: m.slug, text: m.name })));
+  sel.value = state.module;
+  sel.hidden = state.modules.length < 2; // one module: nothing to choose
+  document.querySelectorAll('[data-module-name]').forEach((n) => { n.textContent = moduleName(); });
 }
+async function switchModule(slug) {
+  if (paper.data && paper.data.state !== 'submitted') { await flushSaves().catch(() => {}); stopTimer(); }
+  paper.data = null;
+  state.module = slug; state.session = null; state.current = null;
+  localStorage.setItem('sb_module', slug);
+  document.querySelectorAll('[data-module-name]').forEach((n) => { n.textContent = moduleName(); });
+  const active = document.querySelector('#nav .nav-link.active');
+  showScreen(active ? active.dataset.nav : 'dashboard');
+}
+function enrol() { return api('/api/enroll', { method: 'POST', body: JSON.stringify({ slug: state.module }) }); }
 async function loadDashboard() {
   setGreeting();
   const body = $('dash-body');
   body.innerHTML = skeletonList(3);
   try {
-    const d = await api('/api/stats');
+    const [d, ready] = await Promise.all([
+      api(`/api/stats?module=${encodeURIComponent(state.module)}`),
+      fetchReadiness().then(migrateLocalExamDate).catch(() => null), // not enrolled yet: the desk still works
+    ]);
     const concepts = d.concepts || [];
     const tested = concepts.filter((c) => c.score != null);
     const avg = tested.length ? Math.round((tested.reduce((a, c) => a + c.score, 0) / tested.length) * 100) : 0;
-    const weakest = [...concepts].sort((a, b) => (a.score ?? 0) - (b.score ?? 0))[0];
-    const days = daysUntilExam();
     body.innerHTML = '';
-    body.appendChild(buildDashboard({ days, avg, tested: tested.length, weakest, totals: d.totals || { answered: 0, correct: 0 } }));
+    body.appendChild(buildDashboard({ ready, avg, tested: tested.length, totals: d.totals || { answered: 0, correct: 0 } }));
   } catch (e) { body.innerHTML = errorState(e.message); }
 }
-function buildDashboard({ days, avg, tested, weakest, totals }) {
+function buildDashboard({ ready, avg, tested, totals }) {
+  const days = ready && ready.status !== 'past' ? ready.days_left : null;
+  const today = ready ? ready.today : [];
   const grid = el('div', { class: 'dash-grid' });
 
   // hero
   const countdown = days == null
-    ? el('div', {}, el('button', { class: 'btn ghost', onClick: () => showScreen('settings') }, 'Set your exam date →'))
+    ? el('div', {}, el('button', { class: 'btn ghost', onClick: () => showScreen('exam') }, 'Set your exam date →'))
     : el('div', {}, el('div', { class: 'countdown-num display', text: days <= 0 ? '0' : String(days) }),
-        el('div', { class: 'countdown-label', text: days <= 0 ? 'exam is today, good luck' : days === 1 ? 'day until the exam' : 'days until the exam' }));
+        el('div', { class: 'countdown-label', text: days <= 0 ? 'exam is today, good luck' : days === 1 ? 'day until the exam' : 'days until the exam' }),
+        el('button', { class: 'linkish small', onClick: () => showScreen('exam') }, 'See what you will remember →'));
   const ring = el('div', { class: 'ring', style: `--p:${avg}` }, el('b', { text: tested ? `${avg}%` : '–' }), el('span', { text: 'confidence' }));
   grid.appendChild(el('div', { class: 'card dash-hero' }, countdown, ring));
 
   // revise next
   const next = el('div', { class: 'card revise-next' },
-    el('p', { class: 'eyebrow', text: 'Revise next' }),
-    el('p', { class: 'nxt-name', text: weakest ? weakest.name : 'Your first set' }),
-    el('button', { class: 'btn primary', onClick: () => showScreen('quiz') }, weakest ? 'Begin revision' : 'Start revising'));
+    el('p', { class: 'eyebrow', text: today.length ? 'Revise today' : 'Revise next' }),
+    el('p', { class: 'nxt-name', text: !tested ? 'Your first set' : today.length ? today[0].name : 'Nothing is due' }),
+    tested && today.length ? el('p', { class: 'muted small', text: today[0].why + (today.length > 1 ? ` Then ${today.length - 1} more.` : '') }) : null,
+    el('button', { class: 'btn primary', onClick: () => (tested && today.length ? reviseConcepts(today.map((t) => t.concept_id)) : showScreen('quiz')) }, !tested ? 'Start revising' : today.length ? "Begin today's list" : 'Practise anyway'));
   grid.appendChild(next);
 
   // module confidence
   const mod = el('div', { class: 'card' },
-    el('p', { class: 'eyebrow', text: 'Machine Learning' }),
+    el('p', { class: 'eyebrow', text: moduleName() }),
     el('div', { class: 'bar', style: 'margin:12px 0 14px' }, el('span', { style: `width:${avg}%` })),
     el('div', { class: 'stat-row' },
       el('div', { class: 'stat' }, el('div', { class: 'n', text: String(totals.answered || 0) }), el('div', { class: 'l', text: 'answered' })),
@@ -221,7 +253,7 @@ function quizShow(view) {
 }
 async function ensureEnrolled() {
   const { enrollments } = await api('/api/enrollments');
-  return (enrollments || []).some((e) => e.slug === MODULE);
+  return (enrollments || []).some((e) => e.slug === state.module);
 }
 async function enterQuiz() {
   if (state.session && (state.current || state.session.done)) return; // keep current state
@@ -231,16 +263,25 @@ async function enterQuiz() {
     startSession();
   } catch (e) { toast(e.message); quizShow('enroll'); }
 }
-function startSession() {
-  state.session = { idx: 0, correct: 0, streak: 0, best: 0, done: false };
+/** A set of questions. `concepts` narrows it to those topics; `seen` stops repeats within the set. */
+function startSession({ concepts = [], size = SET_SIZE } = {}) {
+  state.session = { idx: 0, correct: 0, streak: 0, best: 0, done: false, concepts, size, seen: [] };
+  state.current = null;
   loadQuestion();
 }
 async function loadQuestion() {
   quizShow('skeleton');
   try {
-    const { questions } = await api('/api/quiz/next?limit=1');
-    if (!questions || !questions.length) { quizShow('empty'); return; }
+    const s = state.session;
+    const qs = new URLSearchParams({ limit: '1', module: state.module, concepts: s.concepts.join(','), exclude: s.seen.slice(-50).join(',') });
+    const { questions } = await api(`/api/quiz/next?${qs}`);
+    if (state.session !== s) return; // another set was started meanwhile
+    if (!questions || !questions.length) {
+      if (s.idx > 0) { showSummary(); return; } // ran out of fresh questions early
+      quizShow('empty'); return;
+    }
     state.current = questions[0];
+    s.seen.push(state.current.question.id);
     state.answered = false;
     renderQuestion(state.current);
   } catch (e) { toast(e.message); quizShow('empty'); $('quiz-empty').querySelector('.muted').textContent = e.message; }
@@ -289,11 +330,11 @@ function renderQuestion(item) {
 }
 function renderTracker() {
   const ticks = $('set-ticks'); ticks.innerHTML = '';
-  for (let i = 0; i < SESSION; i++) {
+  for (let i = 0; i < state.session.size; i++) {
     const cls = i < state.session.idx ? 'done' : i === state.session.idx ? 'cur' : '';
     ticks.appendChild(el('i', { class: cls }));
   }
-  $('progress-label').textContent = `Question ${Math.min(state.session.idx + 1, SESSION)} of ${SESSION}`;
+  $('progress-label').textContent = `Question ${Math.min(state.session.idx + 1, state.session.size)} of ${state.session.size}`;
   $('streak').textContent = state.session.streak > 1 ? `🔥 ${state.session.streak} streak` : '';
 }
 function selectOption(i) {
@@ -368,14 +409,15 @@ function applyGrade(r) {
 function nextQuestion() {
   if (!state.session) { startSession(); return; }
   state.session.idx++;
-  if (state.session.idx >= SESSION) { showSummary(); return; }
+  if (state.session.idx >= state.session.size) { showSummary(); return; }
   state.current = null;
   loadQuestion();
 }
 function showSummary() {
   state.session.done = true; state.current = null;
-  $('sum-score').textContent = `${state.session.correct}/${SESSION}`;
-  const pct = Math.round((state.session.correct / SESSION) * 100);
+  const asked = state.session.idx;
+  $('sum-score').textContent = `${state.session.correct}/${asked}`;
+  const pct = Math.round((state.session.correct / asked) * 100);
   $('sum-detail').textContent = `${pct}% this set · best streak ${state.session.best}`;
   quizShow('summary');
 }
@@ -428,7 +470,7 @@ function renderCitations(citations, retrieval) {
 }
 async function streamServerWhy(qid) {
   const res = await fetch(`/api/quiz/why?question_id=${qid}&answer=${encodeURIComponent(state.lastAnswer || '')}`, { headers: { authorization: `Bearer ${state.token}` } });
-  if (res.status === 401) { logout(); throw new Error('Session expired.'); }
+  if (res.status === 401 && state.token) { clearSession(); throw new Error('Session expired.'); }
   if (!res.ok) { // BUG FIX #2: guard non-2xx (429/403/400/500) JSON bodies
     const j = await res.json().catch(() => null);
     throw new Error((j && j.error) || `Explanation failed (${res.status})`);
@@ -476,7 +518,7 @@ async function loadProgress() {
   const body = $('progress-body'); body.innerHTML = skeletonList(5);
   $('progress-totals').textContent = '';
   try {
-    const d = await api('/api/stats');
+    const d = await api(`/api/stats?module=${encodeURIComponent(state.module)}`);
     const concepts = d.concepts || [];
     $('progress-totals').textContent = d.totals && d.totals.answered
       ? `${d.totals.correct} of ${d.totals.answered} correct · ${concepts.length} concept${concepts.length === 1 ? '' : 's'} tracked`
@@ -532,17 +574,35 @@ function loadSettings() {
   $('byok-enabled').checked = !!state.settings.byok;
   $('byok-key').value = state.settings.key || '';
   $('byok-model').value = state.settings.model || 'claude-sonnet-5-5';
-  $('exam-date').value = state.settings.exam || '';
+  loadSessions();
   document.querySelectorAll('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === state.settings.theme));
 }
 function saveSettings() {
   state.settings.byok = $('byok-enabled').checked;
   state.settings.key = $('byok-key').value.trim();
   state.settings.model = $('byok-model').value.trim() || 'claude-sonnet-5-5';
-  state.settings.exam = $('exam-date').value || '';
   saveSettingsObj();
   $('settings-saved').textContent = 'Saved. Your key stays in this browser only.';
   toast('Preferences saved', 'ok');
+}
+
+/* ---- signed-in devices ---- */
+function deviceName(ua) {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Unknown browser';
+  const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${browser} on ${os}` : browser;
+}
+async function loadSessions() {
+  const box = $('sessions'); box.innerHTML = '';
+  try {
+    const { sessions, shared } = await api('/api/sessions');
+    sessions.sort((a, b) => b.current - a.current).forEach((s) => box.appendChild(el('li', {},
+      el('span', {}, el('b', { text: deviceName(s.user_agent) }), el('span', { class: 'muted small', text: ` signed in ${new Date(s.created_at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` })),
+      s.current ? el('span', { class: 'lb-you', text: 'this one' })
+        : el('button', { class: 'btn ghost sm', onClick: async () => { try { await api(`/api/sessions/${s.id}`, { method: 'DELETE' }); loadSessions(); } catch (e) { toast(e.message); } } }, 'Sign out'))));
+    $('revoke-others').hidden = sessions.length < 2;
+    $('sessions-note').textContent = shared ? 'This is the shared demo account, so other visitors are not listed.' : 'Signing a device out takes effect immediately.';
+  } catch (e) { $('sessions-note').textContent = e.message; }
 }
 
 /* ============================ THEME ============================ */
@@ -580,16 +640,18 @@ function wire() {
   $('theme-toggle').onclick = () => { const cur = resolveTheme(state.settings.theme); state.settings.theme = cur === 'dark' ? 'light' : 'dark'; saveSettingsObj(); applyTheme(); };
   document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => { state.settings.theme = b.dataset.themeSet; saveSettingsObj(); applyTheme(); }));
   // quiz
-  $('enroll').onclick = async () => { try { $('enroll').disabled = true; await api('/api/enroll', { method: 'POST', body: '{}' }); startSession(); } catch (e) { toast(e.message); } finally { $('enroll').disabled = false; } };
+  $('enroll').onclick = async () => { try { $('enroll').disabled = true; await enrol(); startSession(); } catch (e) { toast(e.message); } finally { $('enroll').disabled = false; } };
   $('submit').onclick = submitAnswer;
   $('skip').onclick = () => { if (state.session) loadQuestion(); };
   $('next').onclick = nextQuestion;
   $('why').onclick = explainWhy;
-  $('new-set').onclick = startSession;
+  $('new-set').onclick = () => startSession();
+  $('sum-exam').onclick = () => { state.session = null; showScreen('exam'); };
   $('q-form').addEventListener('change', (e) => { if (e.target.name === 'opt') selectOption(Number(e.target.value)); });
   // settings
   $('save-settings').onclick = saveSettings;
-  $('exam-date').addEventListener('change', () => { state.settings.exam = $('exam-date').value; saveSettingsObj(); });
+  $('revoke-others').onclick = async () => { try { const r = await api('/api/sessions', { method: 'DELETE' }); toast(`${plural(r.revoked, 'other device')} signed out`, 'ok'); loadSessions(); } catch (e) { toast(e.message); } };
+  $('module-select').addEventListener('change', (e) => switchModule(e.target.value));
   // keyboard quiz
   document.addEventListener('keydown', onQuizKey);
   // global backstop
@@ -614,5 +676,5 @@ function onQuizKey(e) {
 }
 
 wire();
-render();
+loadModules().then(render);
 loadDemoInfo();

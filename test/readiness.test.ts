@@ -44,6 +44,14 @@ describe('memory model', () => {
     expect(width(hist([true, 40], [true, 33], [true, 25], [true, 15], [true, 7], [true, 0]), 7)).toBeLessThan(width(hist([true, 0]), 7) - 0.15);
   });
 
+  it('several misses in one sitting do not collapse the forecast to a certain zero', () => {
+    const at = NOW + 14 * DAY;
+    const bad = hist([true, 6], [false, 0.02], [false, 0.015], [false, 0.01], [false, 0.005], [false, 0]);
+    const e = recallAt(fitMemory(bad, NOW), at);
+    expect(e.high).toBeGreaterThan(0.1);
+    expect(e.mean).toBeLessThan(recallAt(fitMemory(hist([true, 6], [false, 0]), NOW), at).mean + 0.02);
+  });
+
   it('a right free-text answer counts for more than a right multiple-choice answer', () => {
     const mcq = fitMemory([{ at: NOW, correct: true, guess: 0.25 }], NOW);
     const free = fitMemory([{ at: NOW, correct: true, guess: 0 }], NOW);
@@ -78,12 +86,14 @@ describe('memory model', () => {
       const c = pick([[0.4, 0.15], [0.6, 0.25], [0.8, 0.35], [0.97, 0.25]]);
       const reviews: Review[] = [];
       let last = -14 * DAY;
+      let lapsedAt = -Infinity;
       const n = 1 + Math.floor(rnd() * 8);
       for (let k = 0; k < n; k++) {
         const at = k === 0 ? 0 : last + (0.5 + rnd() * 10) * DAY;
         const kept = 2 ** (-(at - last) / DAY / s);
         const correct = rnd() < 0.25 + 0.75 * c * kept;
-        s = correct ? (k === 0 ? s : Math.min(365, s * (1 + g * (1 - kept)))) : Math.max(0.5, s * 0.5);
+        s = correct ? (k === 0 ? s : Math.min(365, s * (1 + g * (1 - kept)))) : at - lapsedAt >= DAY / 2 ? Math.max(0.5, s * 0.5) : s;
+        if (!correct && at - lapsedAt >= DAY / 2) lapsedAt = at;
         reviews.push({ at, correct, guess: 0.25 });
         last = at;
       }

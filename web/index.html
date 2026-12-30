@@ -42,11 +42,13 @@
     <nav class="nav" id="nav" aria-label="Primary">
       <button class="nav-link" data-nav="dashboard">Desk</button>
       <button class="nav-link" data-nav="quiz">Revise</button>
+      <button class="nav-link" data-nav="exam">Exam</button>
       <button class="nav-link" data-nav="progress">Atlas</button>
       <button class="nav-link" data-nav="leaderboard">Ranks</button>
       <button class="nav-link" data-nav="settings">Settings</button>
     </nav>
     <div class="topbar-right">
+      <select id="module-select" class="module-select" aria-label="Module" hidden></select>
       <button class="icon-btn theme-toggle" id="theme-toggle" aria-label="Toggle theme" title="Toggle theme">
         <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 1 1 11 4a6.6 6.6 0 0 0 9.5 10.5Z"/></svg>
         <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>
@@ -117,8 +119,8 @@
       <!-- enroll gate -->
       <div class="card enroll-card" id="enroll-card" hidden>
         <h2 class="card-title">Not enrolled yet</h2>
-        <p class="muted">Enrol in <strong>Machine Learning</strong> to start revising.</p>
-        <button class="btn primary" id="enroll">Enrol in Machine Learning</button>
+        <p class="muted">Enrol in <strong data-module-name>this module</strong> to start revising.</p>
+        <button class="btn primary" id="enroll">Enrol in <span data-module-name>this module</span></button>
       </div>
 
       <!-- loading skeleton -->
@@ -139,7 +141,8 @@
         <p class="eyebrow">Set complete</p>
         <div class="summary-stat"><span class="summary-num display" id="sum-score">0/0</span><span class="summary-label">correct</span></div>
         <p class="muted" id="sum-detail"></p>
-        <button class="btn primary" id="new-set">Begin a new set</button>
+        <div class="q-actions"><button class="btn primary" id="new-set">Begin a new set</button>
+        <button class="btn ghost" id="sum-exam">See exam readiness</button></div>
       </div>
 
       <!-- the quiz card -->
@@ -197,6 +200,15 @@
       </article>
     </section>
 
+    <!-- ============ EXAM ============ -->
+    <section class="screen" id="screen-exam" hidden>
+      <header class="screen-head" id="exam-head">
+        <p class="eyebrow">Plan, practise, debrief</p>
+        <h2 class="display screen-title">Exam readiness</h2>
+      </header>
+      <div class="exam-body" id="exam-body"></div>
+    </section>
+
     <!-- ============ PROGRESS ============ -->
     <section class="screen" id="screen-progress" hidden>
       <header class="screen-head">
@@ -233,9 +245,10 @@
       </div>
 
       <div class="card settings-card">
-        <h3 class="card-title">Exam date</h3>
-        <p class="muted small">Powers the countdown on your desk.</p>
-        <label class="field"><span>Date</span><input id="exam-date" type="date" /></label>
+        <h3 class="card-title">Signed-in devices</h3>
+        <ul class="sessions" id="sessions"></ul>
+        <button class="btn ghost" id="revoke-others" type="button" hidden>Sign out everywhere else</button>
+        <p class="muted small" id="sessions-note"></p>
       </div>
 
       <div class="card settings-card">
@@ -255,6 +268,7 @@
 
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+  <script defer src="/exam.js"></script>
   <script defer src="/app.js"></script>
 </body>
 </html>
