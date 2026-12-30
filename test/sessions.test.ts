@@ -119,4 +119,13 @@ describe('scheduled cleanup', () => {
       stop();
     }
   });
+
+  it('nobody can sign up with an address the guest cleanup would delete', async () => {
+    const res = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: `Real@${GUEST_EMAIL_DOMAIN.toUpperCase()}`, password: 'password1', display_name: 'Real' }),
+    });
+    expect(res.status).toBe(400);
+  });
 });

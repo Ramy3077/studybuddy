@@ -97,6 +97,8 @@ export function createApp() {
     const parsed = SignupBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid signup', details: parsed.error.flatten() }, 400);
     const { email, password, display_name } = parsed.data;
+    // Addresses here are deleted after a few days by the guest cleanup.
+    if (email.toLowerCase().endsWith(`@${GUEST_EMAIL_DOMAIN}`)) return c.json({ error: 'that email domain is reserved' }, 400);
     const password_hash = await hashPassword(password);
     try {
       const { rows } = await adminPool.query<{ id: string }>(
