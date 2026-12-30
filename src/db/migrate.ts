@@ -11,8 +11,13 @@ const migrationsDir = join(here, '..', '..', 'db', 'migrations');
  * tracking applied files in a _migrations table. Each file runs in its own
  * transaction as the owner role. Idempotent: re-running applies nothing new.
  */
-export async function migrate(log: (m: string) => void = console.log): Promise<string[]> {
-  await adminPool.query(`
+export async function migrate(
+  log: (m: string) => void = console.log,
+  /** Tests point this at a scratch database, or stop part-way to rehearse an upgrade. */
+  opts: { pool?: typeof adminPool; upTo?: string } = {},
+): Promise<string[]> {
+  const pool = opts.pool ?? adminPool;
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS _migrations (
       filename text PRIMARY KEY,
       applied_at timestamptz NOT NULL DEFAULT now()
@@ -20,17 +25,17 @@ export async function migrate(log: (m: string) => void = console.log): Promise<s
   `);
 
   const files = (await readdir(migrationsDir))
-    .filter((f) => f.endsWith('.sql'))
+    .filter((f) => f.endsWith('.sql') && (!opts.upTo || f <= opts.upTo))
     .sort();
 
-  const { rows } = await adminPool.query<{ filename: string }>('SELECT filename FROM _migrations');
+  const { rows } = await pool.query<{ filename: string }>('SELECT filename FROM _migrations');
   const applied = new Set(rows.map((r) => r.filename));
 
   const newlyApplied: string[] = [];
   for (const file of files) {
     if (applied.has(file)) continue;
     const sql = await readFile(join(migrationsDir, file), 'utf8');
-    const client = await adminPool.connect();
+    const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(sql);

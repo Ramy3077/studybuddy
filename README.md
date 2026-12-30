@@ -25,7 +25,14 @@ functions, gradient descent, overfitting, regularisation, k-means). They live in
 - **Quizzes** you with spaced repetition: untested and weak concepts first, confidence decays over
   time (about a 14-day half-life).
 - **Explains wrong answers** by quoting the source passage, with the week and source title.
+- **Exam readiness.** Set the exam date and see, topic by topic, what you are likely to remember on the day, how
+  sure that estimate is, and what to revise today and why. It is a memory estimate, not a grade prediction
+  ([how it works](docs/memory-model.md)).
+- **Timed mock exam** across the whole module, with autosave and a server-side clock. The debrief quotes the
+  passage in your notes behind every question you missed.
 - **Leaderboard** computed on the server from graded attempts (guest accounts are excluded).
+
+![Exam readiness: days to go, what to revise today and why](docs/exam-readiness.png)
 
 ## How grounding works
 
@@ -52,7 +59,9 @@ notes / slides / transcripts
   source_chunks (pgvector) ──▶ concepts ──▶ questions (evidence quote checked)
                                                  │
 Browser (static SPA) ──HTTP + JWT──▶ Hono API ──▶ quiz: select, grade, update knowledge
-                                        │               └─ why: evidence chunk + vector search
+                                        │               ├─ why: evidence chunk + vector search
+                                        │               ├─ readiness: forecast per concept, today's list
+                                        │               └─ mock: timed paper, marking, debrief
                                         └─ leaderboard (aggregate SQL function)
 ```
 
@@ -70,7 +79,8 @@ These are enforced in code and covered by the tests in `test/`:
 - **Two database roles.** Migrations, ingestion and grading use the owner role. Every user request runs
   as `studybuddy_app`, which has Row Level Security forced on user tables. `withUser()` sets
   `app.current_user_id` per transaction with a bound parameter, and policies only return that user's
-  rows (`test/rls.test.ts`).
+  rows (`test/rls.test.ts`). A test fails if any table with a `user_id` is left unprotected
+  (`test/migrations.test.ts`).
 - **Scores cannot be written by clients.** The app role has no insert or update grant on `attempts`.
   The server grades and writes the attempt. The leaderboard counts distinct questions, so replaying a
   correct answer does not raise your score (`test/leaderboard.test.ts`).
@@ -80,6 +90,10 @@ These are enforced in code and covered by the tests in `test/`:
   check overrides a "correct" verdict for answers that miss the reference (`test/grading.test.ts`).
 - **Rate limits.** Login and signup are limited per IP and per email. Answer and "why" requests are
   limited per user. Guest accounts are limited per IP and per hour. Answer bodies are size capped.
+- **Mock exams follow the same rule.** The app role can read its own papers but not write them, and nothing about the
+  answers is sent before the paper is handed in (`test/exam.test.ts`).
+- **Sessions can be revoked.** Each JWT names a row in `auth_sessions`, checked on every request. Signing out deletes
+  it, and Settings lists your devices (`test/sessions.test.ts`).
 - **Auth.** scrypt password hashes and HS256 JWTs. The app refuses to start with a missing, default or
   (in production) short `JWT_SECRET`.
 
@@ -98,25 +112,31 @@ These are enforced in code and covered by the tests in `test/`:
   calls, so it has no real embeddings. Its hashed word vectors treat common and rare words alike and give
   no natural cut-off, so the demo scores chunks with BM25, which weights rare words and drops weak
   matches below a score floor. With an OpenAI key the app uses pgvector cosine search. Cost: BM25 misses synonyms and
-  paraphrases, and it loads every chunk in the module per request, which only works for a small corpus.
+  paraphrases, and each instance keeps an index of the module in memory, rebuilt after an ingest.
 - **A fresh guest account per visitor instead of one shared demo login.** Visitors do not see each
   other's progress or share rate-limit buckets. Guest creation is limited per IP and globally per hour,
-  and guests older than 3 days are deleted. Cost: a database row per visitor, and the cleanup runs
-  when the server boots, so guests pile up between deploys.
+  and guests older than 3 days are deleted by an hourly cleanup. Cost: a database row per visitor.
 - **The server writes scores, clients never do.** The app role has no insert grant on `attempts`, so the
   answer endpoint grades and records in one place. Cost: every answer is a server round trip, and
   free-text answers need a model call to grade.
 
+- **No Redis.** Sessions live in Postgres and the search index checks itself against the database, so rate-limit
+  counters are the only state each instance keeps to itself. With one instance that does not justify another service.
+
+More decisions, with evidence, are in [docs/exam-readiness.md](docs/exam-readiness.md).
+
 ## Known limitations
 
 - Rate limits are held in memory, so they are per instance and reset on restart. Several instances would
-  need a shared store such as Redis.
-- Expired guest accounts are only removed when the server boots.
+  need a shared store.
+- The memory model rests on stated assumptions and has not been validated against real students' results. Treat its
+  figures as a guide to what to revise.
 - The offline demo's explanation is a fixed template filled with the cited passages, not written by a
-  model.
-- BM25 retrieval scans the whole module per request.
-- JWTs cannot be revoked before they expire.
-- One module per deployment by default (`MODULE_SLUG`).
+  model. It marks written answers by word overlap, so a good paraphrase can be marked wrong.
+- BM25 finds shared words, not meaning, and its index is held in memory by each instance.
+- Changing the question bank and re-importing it deletes attempts and mock answers on the old questions.
+- Each ingest run loads one module (`MODULE_SLUG`). Once two modules have questions a switcher appears; the hosted
+  demo has one. The leaderboard counts all modules together.
 
 ## Run it locally
 
@@ -134,7 +154,8 @@ npm run start                       # http://localhost:8080
 ```
 
 By default `VAULT_PATH` points at the demo corpus. Point it at your own folder of `Week N/` notes to
-revise your own material. With no API keys the seed imports `demo/questions.json`. Set
+revise your own material. To add another module, run the seed again with a different `MODULE_SLUG`, `MODULE_NAME`
+and `VAULT_PATH` (and, with no LLM key, an `AUTHORED_QUESTIONS_PATH` written against those notes). With no API keys the seed imports `demo/questions.json`. Set
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in `.env` to use real embeddings and have Claude generate
 concepts and questions instead.
 
@@ -144,7 +165,7 @@ apply migrations, seed the demo idempotently, then serve.
 ### Tests
 
 ```bash
-npm test        # 61 tests across 9 files; needs the database from docker compose
+npm test        # 108 tests across 14 files; needs the database from docker compose
 ```
 
 CI runs typecheck, migrations and the full suite against a pgvector service container.
@@ -170,18 +191,21 @@ Railway the demo uses:
 ## Project layout
 
 ```
-db/            bootstrap SQL (docker compose) and migrations (schema, RLS, leaderboard)
+db/            bootstrap SQL (docker compose) and migrations (schema, RLS, leaderboard, sessions, exams)
 demo/          original demo corpus and its grounded question bank
 src/config.ts  env-driven config
 src/db/        pools, withUser (RLS), bootstrap, migrate
-src/auth/      scrypt, JWT, bearer middleware
+src/auth/      scrypt, JWT, revocable sessions, bearer middleware
 src/providers/ embeddings and LLM, real and mock
 src/ingest/    discover, PDF, Markdown, transcript, chunk
 src/pipelines/ concepts, questions, authored-bank import
-src/quiz/      select, grade, knowledge decay, why
-src/server/    Hono app, rate limiting
+src/quiz/      select, grade, knowledge decay, why, memory model, readiness, mock exam
+src/server/    Hono app, exam routes, rate limiting
+src/maintenance.ts  hourly cleanup of expired guests and sessions
 src/demo/      idempotent demo seed
 src/cli/       migrate, ingest, seed, boot
 web/           static SPA
-test/          end-to-end flow, RLS, leaderboard integrity, grading, answer-key gating, units
+test/          end-to-end flow, RLS, leaderboard integrity, grading, answer-key gating, sessions,
+               migrations, readiness, mock exams, units
+docs/          memory model, decisions and evidence
 ```

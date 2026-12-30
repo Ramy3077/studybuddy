@@ -7,13 +7,16 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { adminPool, withUser } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
-import { signJwt } from '../auth/jwt.js';
+import { createSession, listSessions, revokeOtherSessions, revokeSession } from '../auth/sessions.js';
 import { requireAuth, type AuthVars } from '../auth/middleware.js';
 import { rateLimit } from './ratelimit.js';
+import { examRoutes } from './exam.js';
+import { questionsUnderExam } from '../quiz/mock.js';
 import { selectQuestions } from '../quiz/select.js';
 import { gradeAndRecord } from '../quiz/grade.js';
 import { buildWhyContext, streamWhy } from '../quiz/why.js';
-import { enrollUser, seedGuestProgress, GUEST_EMAIL_DOMAIN } from '../demo/seed.js';
+import { enrollUser, seedGuestProgress } from '../demo/seed.js';
+import { GUEST_EMAIL_DOMAIN, GUEST_MAX_AGE_DAYS } from '../maintenance.js';
 
 type Env = { Variables: AuthVars };
 
@@ -40,6 +43,7 @@ async function moduleIdForSlug(slug: string): Promise<string | null> {
  * a user can only ever see their own enrolment/attempt rows:
  *  - enrolled:      user is enrolled in the question's module
  *  - lastIncorrect: the user's most recent attempt on this question was wrong
+ *  - underExam:     the question is on a mock paper the user is sitting right now
  * Used to gate the write path (must be enrolled) and the "why"/answer-key
  * endpoints (must have already answered this question and gotten it wrong) so
  * the answer key is never an oracle for un-attempted questions.
@@ -57,8 +61,17 @@ async function questionAccess(userId: string, questionId: string) {
                     ORDER BY a.created_at DESC LIMIT 1), false) AS last_incorrect`,
       [questionId],
     );
-    return rows[0] ?? { enrolled: false, attempted: false, last_incorrect: false };
+    const underExam = (await questionsUnderExam(db)).includes(questionId);
+    return { ...(rows[0] ?? { enrolled: false, attempted: false, last_incorrect: false }), underExam };
   });
+}
+
+const UNDER_EXAM = { error: 'This question is on the mock exam you have open. Hand that in first.' };
+
+/** Parse "uuid,uuid". Empty when absent, null when malformed. */
+function idList(raw: string | undefined): string[] | null {
+  const ids = (raw ?? '').split(',').filter(Boolean);
+  return z.array(z.string().uuid()).max(50).safeParse(ids).success ? ids : null;
 }
 
 export function createApp() {
@@ -89,6 +102,8 @@ export function createApp() {
     const parsed = SignupBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'invalid signup', details: parsed.error.flatten() }, 400);
     const { email, password, display_name } = parsed.data;
+    // Addresses here are deleted after a few days by the guest cleanup.
+    if (email.toLowerCase().endsWith(`@${GUEST_EMAIL_DOMAIN}`)) return c.json({ error: 'that email domain is reserved' }, 400);
     const password_hash = await hashPassword(password);
     try {
       const { rows } = await adminPool.query<{ id: string }>(
@@ -96,7 +111,7 @@ export function createApp() {
         [email, password_hash, display_name],
       );
       const id = rows[0]!.id;
-      const token = signJwt({ sub: id, email: email.toLowerCase() });
+      const token = await createSession({ id, email: email.toLowerCase() }, c.req.header('user-agent'));
       return c.json({ token, user: { id, email: email.toLowerCase(), display_name } });
     } catch (e: any) {
       if (e?.code === '23505') return c.json({ error: 'email already registered' }, 409);
@@ -124,7 +139,7 @@ export function createApp() {
     // Always run a verify to keep timing uniform whether or not the user exists.
     const ok = user ? await verifyPassword(password, user.password_hash) : await verifyPassword(password, 'scrypt$00$00');
     if (!user || !ok) return c.json({ error: 'invalid credentials' }, 401);
-    const token = signJwt({ sub: user.id, email: email.toLowerCase() });
+    const token = await createSession({ id: user.id, email: email.toLowerCase() }, c.req.header('user-agent'));
     return c.json({ token, user: { id: user.id, email: email.toLowerCase(), display_name: user.display_name } });
   });
 
@@ -140,7 +155,7 @@ export function createApp() {
 
   // One-click guest: a fresh, enrolled, throwaway account so visitors do not
   // share progress or rate-limit buckets. Rate-limited per IP and globally;
-  // guests older than a few days are deleted by the boot seed.
+  // guests older than a few days are deleted by the hourly cleanup.
   app.post('/api/auth/guest', async (c) => {
     if (!config.demoGuests) return c.json({ error: 'guest access is disabled' }, 404);
     const rl = rateLimit(`guest:ip:${clientIp(c)}`, config.authRateLimitPerMin);
@@ -163,18 +178,57 @@ export function createApp() {
     } catch (e) {
       console.error('guest progress seed failed:', e); // an empty desk beats no guest login
     }
-    const token = signJwt({ sub: id, email });
+    const token = await createSession({ id, email }, c.req.header('user-agent'), GUEST_MAX_AGE_DAYS * 86_400);
     return c.json({ token, user: { id, email, display_name } });
   });
 
   // ---- authenticated routes ----------------------------------------------
   const api = app.basePath('/api');
+  api.use('/auth/logout', requireAuth);
+  api.use('/sessions', requireAuth);
+  api.use('/sessions/*', requireAuth);
   api.use('/me', requireAuth);
   api.use('/enroll', requireAuth);
   api.use('/enrollments', requireAuth);
   api.use('/quiz/*', requireAuth);
   api.use('/leaderboard', requireAuth);
   api.use('/stats', requireAuth);
+  api.use('/readiness', requireAuth);
+  api.use('/exam-date', requireAuth);
+  api.use('/mock', requireAuth);
+  api.use('/mock/*', requireAuth);
+  examRoutes(api, moduleIdForSlug);
+
+  // ---- sessions: list and revoke ------------------------------------------
+  api.post('/auth/logout', async (c) => {
+    await revokeSession(c.get('userId'), c.get('sessionId'));
+    return c.json({ ok: true });
+  });
+
+  // The demo account's password is printed on the login page, so its "other
+  // sessions" are other visitors. They may not see or end each other's.
+  const sharedAccount = (email: string) => !!config.demoEmail && email === config.demoEmail;
+
+  api.get('/sessions', async (c) => {
+    const current = c.get('sessionId');
+    const shared = sharedAccount(c.get('email'));
+    const rows = (await listSessions(c.get('userId'))).filter((s) => !shared || s.id === current);
+    return c.json({ shared, sessions: rows.map((s) => ({ ...s, current: s.id === current })) });
+  });
+
+  api.delete('/sessions/:id', async (c) => {
+    if (sharedAccount(c.get('email'))) return c.json({ error: 'not available on the shared demo account' }, 403);
+    const id = c.req.param('id');
+    if (!z.string().uuid().safeParse(id).success) return c.json({ error: 'invalid session id' }, 400);
+    const ok = await revokeSession(c.get('userId'), id);
+    return ok ? c.json({ ok: true }) : c.json({ error: 'no such session' }, 404);
+  });
+
+  // Sign out every other device, keeping this one.
+  api.delete('/sessions', async (c) => {
+    if (sharedAccount(c.get('email'))) return c.json({ error: 'not available on the shared demo account' }, 403);
+    return c.json({ revoked: await revokeOtherSessions(c.get('userId'), c.get('sessionId')) });
+  });
 
   api.get('/me', async (c) => {
     const userId = c.get('userId');
@@ -188,8 +242,14 @@ export function createApp() {
   });
 
   api.get('/modules', async (c) => {
-    const { rows } = await adminPool.query('SELECT slug, name FROM modules ORDER BY name');
-    return c.json({ modules: rows });
+    const { rows } = await adminPool.query(
+      `SELECT m.slug, m.name, count(q.id)::int AS questions
+         FROM modules m
+         LEFT JOIN concepts c ON c.module_id = m.id AND c.status = 'live'
+         LEFT JOIN questions q ON q.concept_id = c.id
+        GROUP BY m.id ORDER BY m.name`,
+    );
+    return c.json({ modules: rows, default: config.moduleSlug });
   });
 
   const EnrollBody = z.object({ slug: z.string().default(config.moduleSlug) });
@@ -234,13 +294,20 @@ export function createApp() {
     const limit = Math.min(20, Math.max(1, parseInt(c.req.query('limit') ?? '5', 10) || 5));
     const moduleId = await moduleIdForSlug(c.req.query('module') ?? config.moduleSlug);
     if (!moduleId) return c.json({ error: 'unknown module' }, 404);
+    // Optional comma-separated ids: revise only these concepts / do not repeat these questions.
+    const conceptIds = idList(c.req.query('concepts'));
+    const exclude = idList(c.req.query('exclude'));
+    if (!conceptIds || !exclude) return c.json({ error: 'invalid id list' }, 400);
     const result = await withUser(userId, async (db) => {
       const enrolled = await db.query(
         'SELECT 1 FROM module_enrollments WHERE user_id = app_current_user_id() AND module_id = $1',
         [moduleId],
       );
       if (enrolled.rowCount === 0) return { enrolled: false, questions: [] as unknown[] };
-      const questions = await selectQuestions(db, moduleId, limit);
+      const questions = await selectQuestions(db, moduleId, limit, Date.now(), {
+        conceptIds: conceptIds.length ? conceptIds : undefined,
+        exclude: [...exclude, ...(await questionsUnderExam(db))],
+      });
       return { enrolled: true, questions };
     });
     if (!result.enrolled) return c.json({ error: 'not enrolled in module' }, 403);
@@ -270,6 +337,7 @@ export function createApp() {
     // Must be enrolled in the question's module to record a counting attempt.
     const access = await questionAccess(userId, parsed.data.question_id);
     if (!access.enrolled) return c.json({ error: 'not enrolled in this question\'s module' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
 
     // The grade is computed SERVER-SIDE; the client never sends is_correct.
     const result = await gradeAndRecord(userId, parsed.data.question_id, parsed.data.answer);
@@ -288,6 +356,7 @@ export function createApp() {
     // gotten wrong — never an oracle for un-attempted questions.
     const access = await questionAccess(userId, questionId);
     if (!access.enrolled) return c.json({ error: 'not enrolled' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
     if (!access.last_incorrect) return c.json({ error: 'answer the question (incorrectly) first' }, 403);
     try {
       const ctx = await buildWhyContext(questionId);
@@ -308,6 +377,7 @@ export function createApp() {
 
     const access = await questionAccess(userId, questionId);
     if (!access.enrolled) return c.json({ error: 'not enrolled' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
     if (!access.last_incorrect) return c.json({ error: 'answer the question (incorrectly) first' }, 403);
 
     let ctx;
@@ -353,17 +423,22 @@ export function createApp() {
 
   api.get('/stats', async (c) => {
     const userId = c.get('userId');
+    const moduleId = await moduleIdForSlug(c.req.query('module') ?? config.moduleSlug);
+    if (!moduleId) return c.json({ error: 'unknown module' }, 404);
     const data = await withUser(userId, async (db) => {
       const totals = await db.query(
         `SELECT count(*)::int AS answered,
-                count(*) FILTER (WHERE is_correct)::int AS correct
-           FROM attempts WHERE user_id = app_current_user_id()`,
+                count(*) FILTER (WHERE a.is_correct)::int AS correct
+           FROM attempts a JOIN concepts c ON c.id = a.concept_id
+          WHERE a.user_id = app_current_user_id() AND c.module_id = $1`,
+        [moduleId],
       );
       const concepts = await db.query(
         `SELECT c.id, c.name, c.week, k.score, k.last_tested
            FROM knowledge k JOIN concepts c ON c.id = k.concept_id
-          WHERE k.user_id = app_current_user_id()
+          WHERE k.user_id = app_current_user_id() AND c.module_id = $1
           ORDER BY k.score ASC NULLS FIRST`,
+        [moduleId],
       );
       return { totals: totals.rows[0], concepts: concepts.rows };
     });

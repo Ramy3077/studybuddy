@@ -53,7 +53,7 @@ export async function updateKnowledge(
     `INSERT INTO knowledge (user_id, concept_id, score, last_tested, history, updated_at)
      VALUES ($1,$2,$3, to_timestamp($4/1000.0), $5::jsonb, now())
      ON CONFLICT (user_id, concept_id) DO UPDATE SET
-       score = EXCLUDED.score, last_tested = EXCLUDED.last_tested,
+       score = EXCLUDED.score, last_tested = GREATEST(knowledge.last_tested, EXCLUDED.last_tested),
        history = EXCLUDED.history, updated_at = now()`,
     [userId, conceptId, score, now, JSON.stringify(history)],
   );

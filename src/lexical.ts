@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { RetrievedChunk } from './types.js';
+import { getChunksByIds } from './retrieval.js';
 import { STOPWORDS } from './providers/mockEmbeddings.js';
 
 type Queryable = Pick<pg.Pool, 'query'>;
@@ -39,60 +40,123 @@ export interface Bm25Options {
   minScore?: number;
 }
 
-/**
- * Okapi BM25 over a small in-memory set of documents. Returns hits best first,
- * with weak matches removed: a hit must share at least `minMatched` distinct
- * terms with the query and clear both an absolute and a relative score floor.
- * An empty array means "nothing relevant", which callers should show as nothing.
- */
-export function bm25Rank(query: string, docs: string[], opts: Bm25Options = {}): Scored[] {
-  const { k1 = 1.4, b = 0.75, minMatched = 2, minRelative = 0.35, minScore = 1.5 } = opts;
-  const qTerms = [...new Set(tokenize(query))];
-  if (qTerms.length === 0 || docs.length === 0) return [];
+/** Inverted index: which documents contain a term, and how often. */
+export interface LexicalIndex {
+  docLengths: number[];
+  avgLen: number;
+  postings: Map<string, { doc: number; tf: number }[]>;
+}
 
-  const tokenised = docs.map(tokenize);
-  const avgLen = tokenised.reduce((s, d) => s + d.length, 0) / docs.length || 1;
-  const df = new Map<string, number>();
-  for (const d of tokenised) for (const t of new Set(d)) df.set(t, (df.get(t) ?? 0) + 1);
-
-  const N = docs.length;
-  const scored: Scored[] = tokenised.map((d, index) => {
+export function buildIndex(docs: string[]): LexicalIndex {
+  const postings: LexicalIndex['postings'] = new Map();
+  const docLengths = docs.map((text, doc) => {
+    const tokens = tokenize(text);
     const tf = new Map<string, number>();
-    for (const t of d) tf.set(t, (tf.get(t) ?? 0) + 1);
-    let score = 0;
-    let matched = 0;
-    for (const q of qTerms) {
-      const f = tf.get(q) ?? 0;
-      if (!f) continue;
-      matched++;
-      const n = df.get(q) ?? 0;
-      const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
-      score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * d.length) / avgLen)));
+    for (const t of tokens) tf.set(t, (tf.get(t) ?? 0) + 1);
+    for (const [term, n] of tf) {
+      const list = postings.get(term);
+      if (list) list.push({ doc, tf: n });
+      else postings.set(term, [{ doc, tf: n }]);
     }
-    return { index, score, matched };
+    return tokens.length;
   });
+  const avgLen = docLengths.reduce((s, n) => s + n, 0) / docs.length || 1;
+  return { docLengths, avgLen, postings };
+}
 
-  const best = Math.max(...scored.map((s) => s.score));
-  return scored
+/**
+ * Okapi BM25 over a prebuilt index; only documents sharing a term with the
+ * query are touched. Returns hits best first, with weak matches removed: a hit
+ * must share at least `minMatched` distinct terms with the query and clear both
+ * an absolute and a relative score floor. An empty array means "nothing
+ * relevant", which callers should show as nothing.
+ */
+export function searchIndex(query: string, index: LexicalIndex, opts: Bm25Options = {}): Scored[] {
+  const { k1 = 1.4, b = 0.75, minMatched = 2, minRelative = 0.35, minScore = 1.5 } = opts;
+  const N = index.docLengths.length;
+  const hits = new Map<number, Scored>();
+  for (const term of new Set(tokenize(query))) {
+    const list = index.postings.get(term);
+    if (!list) continue;
+    const idf = Math.log(1 + (N - list.length + 0.5) / (list.length + 0.5));
+    for (const { doc, tf } of list) {
+      const h = hits.get(doc) ?? { index: doc, score: 0, matched: 0 };
+      h.score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * index.docLengths[doc]!) / index.avgLen)));
+      h.matched++;
+      hits.set(doc, h);
+    }
+  }
+  let best = 0;
+  for (const h of hits.values()) best = Math.max(best, h.score);
+  return [...hits.values()]
     .filter((s) => s.matched >= minMatched && s.score >= minScore && s.score >= best * minRelative)
-    .sort((x, y) => y.score - x.score);
+    .sort((x, y) => y.score - x.score || x.index - y.index);
+}
+
+/** One-off BM25 over a list of texts. */
+export function bm25Rank(query: string, docs: string[], opts: Bm25Options = {}): Scored[] {
+  return searchIndex(query, buildIndex(docs), opts);
+}
+
+interface CachedIndex {
+  chunkIds: string[];
+  index: LexicalIndex;
+}
+
+// One index per module, kept in process memory. Least recently used goes first.
+const MAX_CACHED_MODULES = 16;
+const cache = new Map<string, Promise<CachedIndex>>();
+/** How many times an index has been built (for tests and diagnostics). */
+export const indexStats = { builds: 0 };
+
+/**
+ * Fingerprint of a module's sources. Every ingest rewrites sources.updated_at in
+ * the same transaction as the chunks, so any (re-)ingest or deletion changes it.
+ * Reads one short row per file, not the chunks.
+ */
+async function sourcesVersion(db: Queryable, moduleId: string): Promise<string> {
+  const { rows } = await db.query(
+    `SELECT COALESCE(md5(string_agg(id::text || extract(epoch FROM updated_at)::text, ',' ORDER BY id)), '') AS v
+       FROM sources WHERE module_id = $1`,
+    [moduleId],
+  );
+  return rows[0].v as string;
+}
+
+async function loadIndex(db: Queryable, moduleId: string): Promise<CachedIndex> {
+  indexStats.builds++;
+  const { rows } = await db.query(
+    `SELECT c.id, c.text FROM source_chunks c JOIN sources s ON s.id = c.source_id
+      WHERE s.module_id = $1 ORDER BY s.vault_path, c.chunk_index`,
+    [moduleId],
+  );
+  const chunks = rows as { id: string; text: string }[];
+  return { chunkIds: chunks.map((c) => c.id), index: buildIndex(chunks.map((c) => c.text)) };
+}
+
+async function moduleIndex(db: Queryable, moduleId: string): Promise<CachedIndex> {
+  const version = await sourcesVersion(db, moduleId);
+  const key = `${moduleId}:${version}`;
+  let entry = cache.get(key);
+  if (!entry) {
+    // Concurrent requests share one build; a failed build is not remembered.
+    entry = loadIndex(db, moduleId);
+    entry.catch(() => cache.delete(key));
+    for (const k of cache.keys()) if (k.startsWith(`${moduleId}:`)) cache.delete(k);
+  }
+  cache.delete(key);
+  cache.set(key, entry); // most recently used last
+  if (cache.size > MAX_CACHED_MODULES) cache.delete(cache.keys().next().value!);
+  return entry;
 }
 
 /** Offline lexical retrieval: BM25 over a module's chunks, with a relevance floor. */
 export async function lexicalSearch(
   db: Queryable,
   queryText: string,
-  opts: { moduleId?: string | null; limit?: number } = {},
+  opts: { moduleId: string; limit?: number },
 ): Promise<RetrievedChunk[]> {
-  const { rows } = await db.query(
-    `SELECT c.id, c.source_id, c.chunk_index, c.text, c.locator,
-            0::float8 AS distance,
-            s.title AS source_title, s.source_type, s.code AS source_code, s.week
-       FROM source_chunks c JOIN sources s ON s.id = c.source_id
-      WHERE ($1::uuid IS NULL OR s.module_id = $1)`,
-    [opts.moduleId ?? null],
-  );
-  const chunks = rows as RetrievedChunk[];
-  const hits = bm25Rank(queryText, chunks.map((c) => c.text));
-  return hits.slice(0, opts.limit ?? 6).map((h) => chunks[h.index]!);
+  const { index, chunkIds } = await moduleIndex(db, opts.moduleId);
+  const hits = searchIndex(queryText, index).slice(0, opts.limit ?? 6);
+  return getChunksByIds(db, hits.map((h) => chunkIds[h.index]!));
 }

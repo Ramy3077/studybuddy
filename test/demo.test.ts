@@ -2,7 +2,8 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { createApp } from '../src/server/app.js';
 import { adminPool } from '../src/db/pool.js';
 import { ensureBootstrap } from '../src/db/bootstrap.js';
-import { GUEST_EMAIL_DOMAIN, DEMO_SEED_ANSWER, seedGuestProgress } from '../src/demo/seed.js';
+import { DEMO_SEED_ANSWER, seedGuestProgress } from '../src/demo/seed.js';
+import { GUEST_EMAIL_DOMAIN } from '../src/maintenance.js';
 import { createUser, deleteUser, enroll, createConcept, createMcq, deleteConcept } from './helpers.js';
 
 const app = createApp();

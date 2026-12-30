@@ -66,6 +66,8 @@ export async function selectQuestions(
   moduleId: string,
   limit = 5,
   now: number = Date.now(),
+  /** conceptIds: only these concepts. exclude: question ids already shown in this set. */
+  filter: { conceptIds?: string[]; exclude?: string[] } = {},
 ): Promise<SelectedQuestion[]> {
   const { rows } = await db.query<ConceptStat>(
     `SELECT c.id, c.name, c.week, c.difficulty,
@@ -79,9 +81,10 @@ export async function selectQuestions(
          SELECT a.is_correct FROM attempts a WHERE a.concept_id = c.id ORDER BY a.created_at DESC LIMIT 1
        ) la ON true
        LEFT JOIN LATERAL (SELECT count(*) AS n FROM attempts a WHERE a.concept_id = c.id) na ON true
-       LEFT JOIN (SELECT concept_id, count(*) AS n FROM questions GROUP BY concept_id) nq ON nq.concept_id = c.id
-      WHERE c.module_id = $1 AND c.status = 'live'`,
-    [moduleId],
+       LEFT JOIN (SELECT concept_id, count(*) AS n FROM questions WHERE id <> ALL($3::uuid[]) GROUP BY concept_id) nq ON nq.concept_id = c.id
+      WHERE c.module_id = $1 AND c.status = 'live'
+        AND ($2::uuid[] IS NULL OR c.id = ANY($2::uuid[]))`,
+    [moduleId, filter.conceptIds ?? null, filter.exclude ?? []],
   );
 
   const ranked = rows
@@ -98,10 +101,10 @@ export async function selectQuestions(
          LEFT JOIN LATERAL (
            SELECT count(*) AS n, max(a.created_at) AS last_at FROM attempts a WHERE a.question_id = q.id
          ) qa ON true
-        WHERE q.concept_id = $1
+        WHERE q.concept_id = $1 AND q.id <> ALL($2::uuid[])
         ORDER BY COALESCE(qa.n, 0) ASC, qa.last_at ASC NULLS FIRST, q.created_at ASC
         LIMIT 1`,
-      [cand.r.id],
+      [cand.r.id, filter.exclude ?? []],
     );
     const row = q.rows[0];
     if (!row) continue;

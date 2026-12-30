@@ -435,3 +435,93 @@ kbd { font-family: "IBM Plex Mono", monospace; font-size: 0.78em; padding: 1px 6
 
 /* first paint: signed-in visitors skip the login shell until app.js picks the screen */
 .has-token #screen-auth { display: none; }
+
+/* ============ EXAM ============ */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.exam-body { display: grid; gap: 16px; }
+.exam-body > * { min-width: 0; }
+.exam-date-card { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center; }
+.exam-days { font-size: clamp(2.2rem, 6vw, 3.2rem); line-height: 1; margin: 0 0 6px; color: var(--amber); }
+.exam-date-card p { margin: 0; }
+.exam-date-card .demo-sample { margin-top: 6px; }
+.exam-date-edit .field { margin: 0 0 6px; }
+[data-theme="dark"] input[type=date] { color-scheme: dark; }
+
+.today-list { list-style: none; counter-reset: t; margin: 8px 0 18px; padding: 0; }
+.today-list li { counter-increment: t; position: relative; padding: 12px 0 12px 40px; border-top: 1px solid var(--line); }
+.today-list li:first-child { border-top: 0; }
+.today-list li::before { content: counter(t); position: absolute; left: 4px; top: 10px; font-family: "Instrument Serif", serif; font-size: 1.5rem; color: var(--amber); }
+.today-name, .outlook-name { font-size: 1.08rem; font-weight: 500; }
+.today-why, .today-effect { margin: 2px 0 0; font-size: 0.95rem; color: var(--text-2); }
+.today-effect { color: var(--text); }
+
+/* Range chart: band = 80% range, dot = estimate. State is always written out too. */
+.chip { font-family: "IBM Plex Mono", monospace; font-size: 0.68rem; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--text); white-space: nowrap; }
+.chip::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--c, var(--text-3)); }
+.likely { --c: var(--teal); } .unsure { --c: var(--amber); } .unlikely { --c: var(--clay); }
+.chip.unknown::before { background: none; box-shadow: inset 0 0 0 1.5px var(--text-2); }
+.outlook-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
+.outlook { list-style: none; margin: 0; padding: 0; }
+.outlook-row { padding: 14px 0; border-top: 1px solid var(--line); }
+.outlook-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.range { position: relative; height: 12px; margin: 10px 0 8px; }
+.range::before { content: ""; position: absolute; inset: 5px 0; border-radius: 2px; background: var(--line-2); }
+.unknown .range::before { background: repeating-linear-gradient(90deg, var(--line-2) 0 6px, transparent 6px 12px); }
+.range .band { position: absolute; top: 3px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--c) 45%, transparent); }
+.range .mark-dot { position: absolute; top: 0; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--bg-2); }
+.outlook-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; font-size: 0.88rem; color: var(--text-2); }
+.outlook-foot b { color: var(--text); font-weight: 500; }
+.how { margin-top: 12px; } .how p { font-size: 0.95rem; color: var(--text-2); margin: 4px 0 12px; }
+.not-grade { margin: 12px 0 0; }
+
+.seg-btn, .lb-you { white-space: nowrap; }
+.mock-start { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.past-head { font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-2); margin: 22px 0 6px; }
+.past-papers, .topic-scores, .sessions { list-style: none; margin: 0; padding: 0; }
+.past-paper { width: 100%; display: flex; gap: 14px; align-items: baseline; padding: 11px 2px; background: none; border: 0; border-top: 1px solid var(--line); color: var(--text-2); font: inherit; font-size: 0.95rem; text-align: left; cursor: pointer; }
+.past-paper b { color: var(--text); font-weight: 500; flex: 1; } .past-paper .go { color: var(--amber); }
+
+/* paper */
+.paper { overflow: visible; }
+.paper-bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.paper-bar p { margin: 0; } .paper-count { color: var(--text-2); font-size: 0.95rem; }
+.paper-clock { font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; font-size: 1.7rem; color: var(--text); }
+.paper-clock.low { color: var(--clay); }
+.pips { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 22px; }
+.pip { min-width: 34px; height: 34px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--line-2); background: none; color: var(--text-2); font-family: "IBM Plex Mono", monospace; font-size: 0.78rem; cursor: pointer; }
+.pip.done { background: var(--amber-soft); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 40%, transparent); }
+.pip.cur { outline: 2px solid var(--amber); outline-offset: 1px; }
+.save-state { font-family: "IBM Plex Mono", monospace; font-size: 0.72rem; color: var(--text-2); min-height: 1.4em; margin: 10px 0; }
+.paper-actions { display: flex; gap: 10px; } .paper-actions #paper-handin { margin-left: auto; }
+.handin { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); } .handin p { margin: 0 0 10px; }
+
+/* debrief */
+.debrief-head .q-actions, .session-summary .q-actions { flex-wrap: wrap; }
+.session-summary .q-actions { justify-content: center; }
+#debrief-score { outline: none; }
+.topic-scores { margin: 14px 0; columns: 2; column-gap: 32px; }
+.topic-scores li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line); break-inside: avoid; font-size: 0.95rem; }
+.topic-scores b { font-family: "IBM Plex Mono", monospace; font-size: 0.82rem; font-weight: 500; }
+.debrief-section { font-family: "Instrument Serif", serif; font-weight: 400; font-size: 1.6rem; margin: 14px 0 0; }
+.debrief-q { font-size: 1.15rem; font-weight: 500; line-height: 1.35; margin: 0 0 12px; }
+.answers { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; }
+.answers dt { font-family: "IBM Plex Mono", monospace; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); padding-top: 4px; }
+.answers dd { margin: 0; overflow-wrap: anywhere; } .answers .yours { color: var(--clay); } .answers .theirs { color: var(--teal); }
+.why-panel.compact { padding: 16px 18px; margin: 16px 0 12px; animation: none; box-shadow: none; }
+.debrief-right summary { cursor: pointer; } .right-item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; } .right-item p { margin: 0; }
+
+.sessions li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.sessions li:first-child { border-top: 0; } .sessions b { font-weight: 500; }
+.module-select { max-width: 180px; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--text); font: inherit; font-size: 0.9rem; }
+.dash-hero .linkish { margin-top: 10px; }
+
+@media (max-width: 760px) {
+  .exam-date-card { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .topic-scores { columns: 1; }
+  .answers { grid-template-columns: 1fr; gap: 0; } .answers dd { margin-bottom: 8px; }
+  .mock-start .seg-btn { padding: 8px 9px; font-size: 0.7rem; }
+  .module-select { max-width: 160px; }
+  .topbar:has(.module-select:not([hidden])) .wordmark { display: none; } /* the moon stays; one row */
+}

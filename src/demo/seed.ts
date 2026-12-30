@@ -7,9 +7,6 @@ import { ingestVault } from '../ingest/ingest.js';
 import { importAuthored } from '../pipelines/authored.js';
 import { nextScore } from '../quiz/knowledge.js';
 
-export const GUEST_EMAIL_DOMAIN = 'guest.studybuddy.invalid';
-const GUEST_MAX_AGE_DAYS = 3;
-
 async function moduleId(): Promise<string> {
   const { rows } = await adminPool.query<{ id: string }>('SELECT id FROM modules WHERE slug = $1', [config.moduleSlug]);
   if (!rows[0]) throw new Error(`module ${config.moduleSlug} missing (run migrations first)`);
@@ -73,6 +70,12 @@ export async function seedGuestProgress(userId: string, now: number = Date.now()
       [userId, concept.id, score, last, JSON.stringify(history)],
     );
   }
+  // A sample exam two weeks out, so the readiness screen has something to forecast.
+  await adminPool.query(
+    `INSERT INTO exam_plans (user_id, module_id, exam_date) VALUES ($1,$2, (to_timestamp($3/1000.0) AT TIME ZONE 'UTC')::date + 14)
+     ON CONFLICT DO NOTHING`,
+    [userId, mid, now],
+  );
   return count;
 }
 
@@ -88,8 +91,8 @@ export async function enrollUser(userId: string): Promise<void> {
  *  - ingests the corpus at VAULT_PATH (unchanged files are skipped by sha256);
  *  - imports the authored question bank when there are no questions yet, or
  *    the corpus or bank file changed (re-import resets attempts on old questions);
- *  - upserts the demo account when DEMO_EMAIL/DEMO_PASSWORD are set;
- *  - deletes guest accounts older than a few days.
+ *  - upserts the demo account when DEMO_EMAIL/DEMO_PASSWORD are set.
+ * Expired guests are removed by src/maintenance.ts, not here.
  * Uses whatever embedding provider is configured; never calls an LLM.
  */
 export async function seedDemo(log: (m: string) => void = console.log): Promise<void> {
@@ -128,10 +131,4 @@ export async function seedDemo(log: (m: string) => void = console.log): Promise<
     await enrollUser(up.rows[0]!.id);
     log(`demo account ready: ${config.demoEmail}`);
   }
-
-  const del = await adminPool.query(
-    `DELETE FROM profiles WHERE email LIKE $1 AND created_at < now() - make_interval(days => $2)`,
-    [`%@${GUEST_EMAIL_DOMAIN}`, GUEST_MAX_AGE_DAYS],
-  );
-  if (del.rowCount) log(`removed ${del.rowCount} expired guest account(s)`);
 }
