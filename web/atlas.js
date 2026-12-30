@@ -115,6 +115,15 @@ function changeText() {
   return out.join(' ');
 }
 
+/** The ground plan is slow to work out (a few tenths of a second on a phone) and rarely changes, so keep the last one. */
+function groundFor(d) {
+  const ix = new Map(d.concepts.map((c, i) => [c.id, i])), links = d.links.map((l) => ({ a: ix.get(l.a), b: ix.get(l.b), strength: l.strength }));
+  const detail = Math.min(window.innerWidth, window.innerHeight) < 600 ? 190 : 300;
+  const key = JSON.stringify([detail, d.concepts.map((c) => [c.x, c.y]), links]);
+  if (atlas.groundKey !== key) { atlas.ground = new LandField(d.concepts, links, detail); atlas.groundKey = key; }
+  return atlas.ground;
+}
+
 /* ============================ BUILD ============================ */
 function buildAtlas() {
   closeSheet(true); closeView();
@@ -135,14 +144,12 @@ function buildAtlas() {
   body.append(stage, el('div', { class: 'land-bar' }, timeControl(), views), el('ul', { class: 'land-list', id: 'land-list', 'aria-label': 'Topics' }),
     el('div', { class: 'land-below' }, sessionCard(), keyCard()));
 
-  const ix = new Map(d.concepts.map((c, i) => [c.id, i]));
   const n = d.concepts.length, before = atlas.change && atlas.change.means;
   atlas.cur = { h: d.concepts.map((c) => (before ? before[c.id] ?? NO_LAND : NO_LAND)), m: new Array(n).fill(1), w: new Array(n).fill(0), g: new Array(n).fill(NO_LAND), ghost: 0, est: 0 };
   atlas.zoom = 1;
   try {
     atlas.view = new LandView(canvas, { onFrame: placeLabels, still: calm.matches });
-    const small = Math.min(window.innerWidth, window.innerHeight) < 600;
-    atlas.field = new LandField(d.concepts, d.links.map((l) => ({ a: ix.get(l.a), b: ix.get(l.b), strength: l.strength })), small ? 220 : 300);
+    atlas.field = groundFor(d);
     atlas.view.setField(atlas.field); atlas.view.onStep = settle; atlasTheme(); atlas.glFailed = false;
     const ro = new ResizeObserver(() => { if (atlas.view) { frameStage(); atlas.view.draw(); } }); ro.observe(canvas);
     const io = new IntersectionObserver(([e]) => { if (atlas.view) atlas.view.setVisible(e.isIntersecting); }); io.observe(canvas);
@@ -253,6 +260,7 @@ function placeLabels(view) {
   const W = view.canvas.clientWidth, H = view.canvas.clientHeight, taken = [];
   const title = document.querySelector('.land-title'); if (title) taken.push([0, 0, title.offsetLeft + title.offsetWidth, title.offsetTop + title.offsetHeight]);
   const tools = document.querySelector('.land-tools'); if (tools) taken.push([tools.offsetLeft, tools.offsetTop, W, tools.offsetTop + tools.offsetHeight]);
+  const sheet = $('land-sheet'); if (sheet) { const r = sheet.getBoundingClientRect(), o = view.canvas.getBoundingClientRect(); taken.push([r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]); }
   const order = atlas.labels.map((l, i) => ({ l, i, p: (l.c.id === atlas.picked ? 100 : 0) + (l.rank >= 0 ? 10 - l.rank : 0) + (l.level === 'under' ? 2 : 0) })).sort((a, b) => b.p - a.p);
   const spots = order.map(({ l, i }) => ({ l, at: view.project(view.field.nodes[i].x, Math.max(0, elevation(atlas.cur.h[i])) + 0.03, -view.field.nodes[i].y) }));
   // Leave the hills themselves in view: a label may sit above or beside one, not on it.
@@ -523,8 +531,8 @@ function landPreview(d) {
   requestAnimationFrame(() => {
     if (!canvas.isConnected) return;
     try {
-      const ix = new Map(d.concepts.map((c, i) => [c.id, i])), now = d.concepts.map((c) => c.recall_now);
-      const field = new LandField(d.concepts, d.links.map((l) => ({ a: ix.get(l.a), b: ix.get(l.b), strength: l.strength })), 200), view = new LandView(canvas, { still: true });
+      const now = d.concepts.map((c) => c.recall_now);
+      const field = groundFor(d), view = new LandView(canvas, { still: true });
       const h = now.map((e) => (e ? e.mean : NO_LAND));
       field.shape(h, h, now.map(mistOf), d.concepts.map((c, i) => (now[i] ? wearOf(c, d.now, h[i]) : 0)));
       view.setField(field); view.dark = document.documentElement.dataset.theme !== 'light'; view.cam.pitch = view.goal.pitch = 0.5;

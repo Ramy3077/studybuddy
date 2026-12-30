@@ -70,5 +70,5 @@ list stops at five.
 (of the times it said about 70%, how often was the student right?), and refit the table above. Everything needed is
 already in `attempts`.
 
-The Atlas "confidence" figure is a separate, older measure: a running average of recent answers. It still picks
-questions in ordinary quizzes.
+The [memory landscape](memory-landscape.md) in the Atlas draws this same estimate. The "confidence" figure on the Desk is
+a separate, older measure: a running average of recent answers. It still picks questions in ordinary quizzes.

@@ -28,9 +28,14 @@ functions, gradient descent, overfitting, regularisation, k-means). They live in
 - **Exam readiness.** Set the exam date and see, topic by topic, what you are likely to remember on the day, how
   sure that estimate is, and what to revise today and why. It is a memory estimate, not a grade prediction
   ([how it works](docs/memory-model.md)).
+- **Memory landscape.** Everything you know in a module, as land: height is estimated recall, mist is uncertainty, and
+  related topics lie close together. Drag time to exam day and watch it wear down, then see which fifteen minutes of
+  revision would save the most ([what each shape means](docs/memory-landscape.md)).
 - **Timed mock exam** across the whole module, with autosave and a server-side clock. The debrief quotes the
   passage in your notes behind every question you missed.
 - **Leaderboard** computed on the server from graded attempts (guest accounts are excluded).
+
+![Memory landscape: eight topics as islands, two of them close to the water](docs/landscape-today.jpg)
 
 ![Exam readiness: days to go, what to revise today and why](docs/exam-readiness.png)
 
@@ -123,7 +128,8 @@ These are enforced in code and covered by the tests in `test/`:
 - **No Redis.** Sessions live in Postgres and the search index checks itself against the database, so rate-limit
   counters are the only state each instance keeps to itself. With one instance that does not justify another service.
 
-More decisions, with evidence, are in [docs/exam-readiness.md](docs/exam-readiness.md).
+More decisions, with evidence, are in [docs/exam-readiness.md](docs/exam-readiness.md) and
+[docs/memory-landscape.md](docs/memory-landscape.md).
 
 ## Known limitations
 
@@ -165,7 +171,7 @@ apply migrations, seed the demo idempotently, then serve.
 ### Tests
 
 ```bash
-npm test        # 108 tests across 14 files; needs the database from docker compose
+npm test        # 131 tests across 15 files; needs the database from docker compose
 ```
 
 CI runs typecheck, migrations and the full suite against a pgvector service container.
@@ -191,7 +197,7 @@ Railway the demo uses:
 ## Project layout
 
 ```
-db/            bootstrap SQL (docker compose) and migrations (schema, RLS, leaderboard, sessions, exams)
+db/            bootstrap SQL (docker compose) and migrations (schema, RLS, leaderboard, sessions, exams, map places)
 demo/          original demo corpus and its grounded question bank
 src/config.ts  env-driven config
 src/db/        pools, withUser (RLS), bootstrap, migrate
@@ -199,13 +205,14 @@ src/auth/      scrypt, JWT, revocable sessions, bearer middleware
 src/providers/ embeddings and LLM, real and mock
 src/ingest/    discover, PDF, Markdown, transcript, chunk
 src/pipelines/ concepts, questions, authored-bank import
-src/quiz/      select, grade, knowledge decay, why, memory model, readiness, mock exam
+src/quiz/      select, grade, knowledge decay, why, memory model, readiness, mock exam,
+               topic relations and landscape
 src/server/    Hono app, exam routes, rate limiting
 src/maintenance.ts  hourly cleanup of expired guests and sessions
 src/demo/      idempotent demo seed
 src/cli/       migrate, ingest, seed, boot
-web/           static SPA
+web/           static SPA; terrain.js draws the land, atlas.js is its screen
 test/          end-to-end flow, RLS, leaderboard integrity, grading, answer-key gating, sessions,
-               migrations, readiness, mock exams, units
+               migrations, readiness, mock exams, landscape, units
 docs/          memory model, decisions and evidence
 ```
