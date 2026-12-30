@@ -165,7 +165,7 @@ apply migrations, seed the demo idempotently, then serve.
 ### Tests
 
 ```bash
-npm test        # 101 tests across 14 files; needs the database from docker compose
+npm test        # 108 tests across 14 files; needs the database from docker compose
 ```
 
 CI runs typecheck, migrations and the full suite against a pgvector service container.
