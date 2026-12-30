@@ -114,7 +114,7 @@ export const indexStats = { builds: 0 };
  * the same transaction as the chunks, so any (re-)ingest or deletion changes it.
  * Reads one short row per file, not the chunks.
  */
-async function sourcesVersion(db: Queryable, moduleId: string): Promise<string> {
+export async function sourcesVersion(db: Queryable, moduleId: string): Promise<string> {
   const { rows } = await db.query(
     `SELECT COALESCE(md5(string_agg(id::text || extract(epoch FROM updated_at)::text, ',' ORDER BY id)), '') AS v
        FROM sources WHERE module_id = $1`,

@@ -4,7 +4,8 @@ import { config } from '../config.js';
 import { withUser } from '../db/pool.js';
 import type { AuthVars } from '../auth/middleware.js';
 import { daysBetween, getReadiness } from '../quiz/readiness.js';
-import { discardExam, getExam, listExams, openExamId, saveAnswer, startExam, submitExam } from '../quiz/mock.js';
+import { conceptPassages, getLandscape } from '../quiz/landscape.js';
+import { discardExam, getExam, listExams, openExamId, questionsUnderExam, saveAnswer, startExam, submitExam } from '../quiz/mock.js';
 import { rateLimit } from './ratelimit.js';
 
 type Env = { Variables: AuthVars };
@@ -23,7 +24,7 @@ function studentToday(claimed: string | undefined): string {
   return ok.success && Math.abs(daysBetween(utc, ok.data)) <= 1 ? ok.data : utc;
 }
 
-/** Exam date, readiness and mock exam routes. Mounted behind requireAuth. */
+/** Exam date, readiness, landscape and mock exam routes. Mounted behind requireAuth. */
 export function examRoutes(api: Hono<Env, any, any>, moduleIdForSlug: ModuleResolver): void {
   const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -47,6 +48,27 @@ export function examRoutes(api: Hono<Env, any, any>, moduleIdForSlug: ModuleReso
   api.get('/readiness', async (c) => {
     const moduleId = await enrolledModule(c, c.req.query('module'));
     return c.json(await withUser(c.get('userId'), (db) => getReadiness(db, moduleId, studentToday(c.req.query('today')))));
+  });
+
+  // ---- memory landscape -----------------------------------------------------
+  api.get('/landscape', async (c) => {
+    limit(c, 'landscape', 60);
+    const moduleId = await enrolledModule(c, c.req.query('module'));
+    return c.json(await withUser(c.get('userId'), (db) => getLandscape(db, moduleId, studentToday(c.req.query('today')))));
+  });
+
+  api.get('/landscape/passages', async (c) => {
+    limit(c, 'passages', 60);
+    const conceptId = c.req.query('concept') ?? '';
+    if (!z.string().uuid().safeParse(conceptId).success) return c.json({ error: 'invalid concept id' }, 400);
+    const moduleId = await enrolledModule(c, c.req.query('module'));
+    return withUser(c.get('userId'), async (db) => {
+      const sitting = await questionsUnderExam(db);
+      const { rowCount } = await db.query('SELECT 1 FROM questions WHERE concept_id = $1 AND id = ANY($2::uuid[])', [conceptId, sitting]);
+      if (rowCount) return c.json({ error: 'This topic is on the mock exam you have open. Hand that in first.' }, 409);
+      const found = await conceptPassages(db, moduleId, conceptId);
+      return found ? c.json(found) : c.json({ error: 'no such concept' }, 404);
+    });
   });
 
   const PlanBody = z.object({ exam_date: DateStr, module: z.string().optional(), today: z.string().optional() });

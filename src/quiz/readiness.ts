@@ -11,7 +11,7 @@ export const MAX_TODAY = 5;
 /** Beyond this horizon one session fades whatever you do, so rank by recall two weeks out. */
 const RANK_HORIZON_DAYS = 14;
 /** Answered this recently: leave it until tomorrow, spacing does more than cramming. */
-const REST_MS = 12 * 3_600_000;
+export const REST_MS = 12 * 3_600_000;
 /** Head start for untested concepts: finding out where you stand is worth something in itself. */
 const UNTESTED_BONUS = 0.1;
 /** Fewer answers than this is thin evidence. */
@@ -189,13 +189,13 @@ export function planReadiness(
   };
 }
 
-/** Load the signed-in student's history through the RLS connection and plan from it. */
-export async function getReadiness(
-  db: Pick<pg.Pool, 'query'>,
-  moduleId: string,
-  today: string,
-  now: number = Date.now(),
-): Promise<Readiness> {
+export interface History {
+  exam_date: string | null;
+  concepts: { id: string; name: string; week: number | null; reviews: Review[] }[];
+}
+
+/** The signed-in student's exam date and answers. Pass an RLS connection. */
+export async function loadHistory(db: Pick<pg.Pool, 'query'>, moduleId: string): Promise<History> {
   const plan = await db.query<{ exam_date: string }>(
     `SELECT to_char(exam_date, 'YYYY-MM-DD') AS exam_date FROM exam_plans WHERE module_id = $1`,
     [moduleId],
@@ -219,10 +219,19 @@ export async function getReadiness(
     list.push({ at: a.at.getTime(), correct: a.is_correct, guess: a.type === 'mcq' ? 0.25 : 0 });
     byConcept.set(a.concept_id, list);
   }
-  return planReadiness(
-    concepts.rows.map((c) => ({ ...c, reviews: byConcept.get(c.id) ?? [] })),
-    plan.rows[0]?.exam_date ?? null,
-    today,
-    now,
-  );
+  return {
+    exam_date: plan.rows[0]?.exam_date ?? null,
+    concepts: concepts.rows.map((c) => ({ ...c, reviews: byConcept.get(c.id) ?? [] })),
+  };
+}
+
+/** Load the signed-in student's history through the RLS connection and plan from it. */
+export async function getReadiness(
+  db: Pick<pg.Pool, 'query'>,
+  moduleId: string,
+  today: string,
+  now: number = Date.now(),
+): Promise<Readiness> {
+  const h = await loadHistory(db, moduleId);
+  return planReadiness(h.concepts, h.exam_date, today, now);
 }

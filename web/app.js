@@ -134,6 +134,7 @@ function logout() {
 }
 function clearSession() {
   stopTimer(); paper.data = null; paper.saves.clear();
+  leaveAtlas(true); localStorage.removeItem('sb_land');
   state.token = null; state.user = null; state.session = null; state.current = null;
   localStorage.removeItem('sb_token'); localStorage.removeItem('sb_user');
   render();
@@ -144,6 +145,7 @@ const SCREENS = ['auth', 'dashboard', 'quiz', 'exam', 'progress', 'leaderboard',
 function showScreen(name) {
   SCREENS.forEach((s) => { const node = $(`screen-${s}`); if (node) node.hidden = s !== name; });
   document.querySelectorAll('#nav .nav-link').forEach((b) => b.classList.toggle('active', b.dataset.nav === name));
+  if (name !== 'progress') leaveAtlas();
   try {
     if (name === 'dashboard') loadDashboard();
     else if (name === 'quiz') enterQuiz();
@@ -196,18 +198,19 @@ async function loadDashboard() {
   const body = $('dash-body');
   body.innerHTML = skeletonList(3);
   try {
-    const [d, ready] = await Promise.all([
+    const [d, ready, land] = await Promise.all([
       api(`/api/stats?module=${encodeURIComponent(state.module)}`),
       fetchReadiness().then(migrateLocalExamDate).catch(() => null), // not enrolled yet: the desk still works
+      api(`/api/landscape?module=${encodeURIComponent(state.module)}&today=${localToday()}`).catch(() => null),
     ]);
     const concepts = d.concepts || [];
     const tested = concepts.filter((c) => c.score != null);
     const avg = tested.length ? Math.round((tested.reduce((a, c) => a + c.score, 0) / tested.length) * 100) : 0;
     body.innerHTML = '';
-    body.appendChild(buildDashboard({ ready, avg, tested: tested.length, totals: d.totals || { answered: 0, correct: 0 } }));
+    body.appendChild(buildDashboard({ land, ready, avg, tested: tested.length, totals: d.totals || { answered: 0, correct: 0 } }));
   } catch (e) { body.innerHTML = errorState(e.message); }
 }
-function buildDashboard({ ready, avg, tested, totals }) {
+function buildDashboard({ land, ready, avg, tested, totals }) {
   const days = ready && ready.status !== 'past' ? ready.days_left : null;
   const today = ready ? ready.today : [];
   const grid = el('div', { class: 'dash-grid' });
@@ -220,6 +223,8 @@ function buildDashboard({ ready, avg, tested, totals }) {
         el('button', { class: 'linkish small', onClick: () => showScreen('exam') }, 'See what you will remember →'));
   const ring = el('div', { class: 'ring', style: `--p:${avg}` }, el('b', { text: tested ? `${avg}%` : '–' }), el('span', { text: 'confidence' }));
   grid.appendChild(el('div', { class: 'card dash-hero' }, countdown, ring));
+
+  if (land && land.concepts.length) grid.appendChild(landPreview(land));
 
   // revise next
   const next = el('div', { class: 'card revise-next' },
@@ -239,7 +244,7 @@ function buildDashboard({ ready, avg, tested, totals }) {
       el('div', { class: 'stat' }, el('div', { class: 'n', text: String(tested) }), el('div', { class: 'l', text: 'concepts' }))));
   grid.appendChild(mod);
 
-  if (isGuest()) grid.appendChild(el('p', { class: 'demo-sample', text: 'Demo account: some topics are pre-filled with sample progress so you can see the Atlas and Ranks. Your own answers add to it.' }));
+  if (isGuest()) grid.appendChild(el('p', { class: 'demo-sample', text: 'Demo account: some topics are pre-filled with sample progress so you can see the Atlas and the Exam page. Your own answers add to it.' }));
   return grid;
 }
 
@@ -263,9 +268,12 @@ async function enterQuiz() {
     startSession();
   } catch (e) { toast(e.message); quizShow('enroll'); }
 }
-/** A set of questions. `concepts` narrows it to those topics; `seen` stops repeats within the set. */
-function startSession({ concepts = [], size = SET_SIZE } = {}) {
-  state.session = { idx: 0, correct: 0, streak: 0, best: 0, done: false, concepts, size, seen: [] };
+/**
+ * A set of questions. `concepts` narrows it to those topics; `seen` stops repeats within the set.
+ * With `each`, one question per concept, in the order given.
+ */
+function startSession({ concepts = [], size = SET_SIZE, each = false, from = '' } = {}) {
+  state.session = { idx: 0, correct: 0, streak: 0, best: 0, done: false, concepts, queue: each ? [...concepts] : null, size: each ? concepts.length : size, seen: [], from };
   state.current = null;
   loadQuestion();
 }
@@ -273,10 +281,13 @@ async function loadQuestion() {
   quizShow('skeleton');
   try {
     const s = state.session;
-    const qs = new URLSearchParams({ limit: '1', module: state.module, concepts: s.concepts.join(','), exclude: s.seen.slice(-50).join(',') });
+    if (s.queue && !s.queue.length) { showSummary(); return; }
+    const want = s.queue ? [s.queue.shift()] : s.concepts;
+    const qs = new URLSearchParams({ limit: '1', module: state.module, concepts: want.join(','), exclude: s.seen.slice(-50).join(',') });
     const { questions } = await api(`/api/quiz/next?${qs}`);
     if (state.session !== s) return; // another set was started meanwhile
     if (!questions || !questions.length) {
+      if (s.queue && s.queue.length) { loadQuestion(); return; } // nothing to ask on this one right now
       if (s.idx > 0) { showSummary(); return; } // ran out of fresh questions early
       quizShow('empty'); return;
     }
@@ -416,8 +427,11 @@ function nextQuestion() {
 function showSummary() {
   state.session.done = true; state.current = null;
   const asked = state.session.idx;
+  const land = state.session.from === 'land';
+  if (!asked && land) { showScreen('progress'); return; } // everything was skipped
+  $('sum-land').className = land ? 'btn primary' : 'btn ghost'; $('new-set').className = land ? 'btn ghost' : 'btn primary';
   $('sum-score').textContent = `${state.session.correct}/${asked}`;
-  const pct = Math.round((state.session.correct / asked) * 100);
+  const pct = asked ? Math.round((state.session.correct / asked) * 100) : 0;
   $('sum-detail').textContent = `${pct}% this set · best streak ${state.session.best}`;
   quizShow('summary');
 }
@@ -513,40 +527,6 @@ async function parseSse(body, onEvent) {
   }
 }
 
-/* ============================ PROGRESS ============================ */
-async function loadProgress() {
-  const body = $('progress-body'); body.innerHTML = skeletonList(5);
-  $('progress-totals').textContent = '';
-  try {
-    const d = await api(`/api/stats?module=${encodeURIComponent(state.module)}`);
-    const concepts = d.concepts || [];
-    $('progress-totals').textContent = d.totals && d.totals.answered
-      ? `${d.totals.correct} of ${d.totals.answered} correct · ${concepts.length} concept${concepts.length === 1 ? '' : 's'} tracked`
-      : '';
-    if (isGuest() && concepts.length) $('progress-totals').textContent += ' · includes demo sample progress';
-    if (!concepts.length) { body.innerHTML = emptyState('Nothing tracked yet', 'Take a quiz to start mapping your confidence across the module.'); return; }
-    body.innerHTML = '';
-    const atlas = el('div', { class: 'atlas' });
-    concepts.forEach((c) => atlas.appendChild(atlasRow(c)));
-    body.appendChild(atlas);
-    renderMath(atlas);
-  } catch (e) { body.innerHTML = errorState(e.message); }
-}
-function atlasRow(c) {
-  const pct = Math.round((c.score || 0) * 100);
-  const days = c.last_tested ? Math.floor((Date.now() - new Date(c.last_tested)) / 86400000) : null;
-  const stale = days != null && days >= 10;
-  return el('details', { class: 'atlas-row' },
-    el('summary', {},
-      el('div', { class: 'atlas-meta' }, el('span', { class: 'atlas-name', text: c.name }), c.week ? el('span', { class: 'atlas-week', text: `W${c.week}` }) : null),
-      el('div', { class: 'conf' }, el('div', { class: 'bar' }, el('span', { style: `width:${pct}%` })), el('span', { class: 'pct', text: `${pct}%` }))),
-    el('div', { class: 'atlas-detail' },
-      el('dl', {},
-        el('dt', { text: 'Confidence' }), el('dd', { text: `${pct}%${stale ? '' : ''}` }),
-        el('dt', { text: 'Last tested' }), el('dd', { class: stale ? 'stale' : '', text: c.last_tested ? `${new Date(c.last_tested).toLocaleDateString()}${days != null ? ` · ${days} day${days === 1 ? '' : 's'} ago` : ''}` : 'never' }),
-        el('dt', { text: 'Decay' }), el('dd', { text: stale ? 'Fading: confidence decays toward 0 with a ~14-day half-life. Revisit to refresh it.' : 'Fresh: within the 14-day half-life window.' }))));
-}
-
 /* ============================ LEADERBOARD ============================ */
 async function loadLeaderboard() {
   const body = $('leaderboard-body'); body.innerHTML = skeletonList(5);
@@ -611,6 +591,7 @@ function resolveTheme(pref) { return pref === 'auto' ? (mq.matches ? 'light' : '
 function applyTheme() {
   document.documentElement.dataset.theme = resolveTheme(state.settings.theme || 'dark');
   document.querySelectorAll('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === state.settings.theme));
+  atlasTheme();
 }
 mq.addEventListener('change', () => { if (state.settings.theme === 'auto') applyTheme(); });
 
@@ -646,6 +627,7 @@ function wire() {
   $('next').onclick = nextQuestion;
   $('why').onclick = explainWhy;
   $('new-set').onclick = () => startSession();
+  $('sum-land').onclick = () => { state.session = null; showScreen('progress'); };
   $('sum-exam').onclick = () => { state.session = null; showScreen('exam'); };
   $('q-form').addEventListener('change', (e) => { if (e.target.name === 'opt') selectOption(Number(e.target.value)); });
   // settings

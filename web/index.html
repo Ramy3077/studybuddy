@@ -22,6 +22,7 @@
   </script>
 
   <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/atlas.css" />
 </head>
 <body>
   <!-- atmosphere -->
@@ -141,7 +142,8 @@
         <p class="eyebrow">Set complete</p>
         <div class="summary-stat"><span class="summary-num display" id="sum-score">0/0</span><span class="summary-label">correct</span></div>
         <p class="muted" id="sum-detail"></p>
-        <div class="q-actions"><button class="btn primary" id="new-set">Begin a new set</button>
+        <div class="q-actions"><button class="btn primary" id="sum-land">See your landscape change</button>
+        <button class="btn ghost" id="new-set">Begin a new set</button>
         <button class="btn ghost" id="sum-exam">See exam readiness</button></div>
       </div>
 
@@ -209,14 +211,9 @@
       <div class="exam-body" id="exam-body"></div>
     </section>
 
-    <!-- ============ PROGRESS ============ -->
+    <!-- ============ ATLAS ============ -->
     <section class="screen" id="screen-progress" hidden>
-      <header class="screen-head">
-        <p class="eyebrow">Your map of the module</p>
-        <h2 class="display screen-title">Concept atlas</h2>
-      </header>
-      <p class="progress-totals" id="progress-totals"></p>
-      <div id="progress-body"></div>
+      <div id="atlas-body"></div>
     </section>
 
     <!-- ============ LEADERBOARD ============ -->
@@ -269,6 +266,8 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
   <script defer src="/exam.js"></script>
+  <script defer src="/terrain.js"></script>
+  <script defer src="/atlas.js"></script>
   <script defer src="/app.js"></script>
 </body>
 </html>

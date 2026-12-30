@@ -194,6 +194,8 @@ export function createApp() {
   api.use('/leaderboard', requireAuth);
   api.use('/stats', requireAuth);
   api.use('/readiness', requireAuth);
+  api.use('/landscape', requireAuth);
+  api.use('/landscape/*', requireAuth);
   api.use('/exam-date', requireAuth);
   api.use('/mock', requireAuth);
   api.use('/mock/*', requireAuth);
