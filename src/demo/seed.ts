@@ -17,17 +17,18 @@ async function moduleId(): Promise<string> {
 export const DEMO_SEED_ANSWER = '[demo seed]';
 
 /**
- * A realistic spread of mastery and recency: [outcomes oldest to newest, days ago of each].
- * Final scores come out strong, solid, due for review, weak, and faded.
+ * A fictional six weeks of revision, one entry per topic in the order the module teaches them:
+ * [days ago, right?] for each answer. Chosen so the landscape has every kind of ground in it.
  */
-const DEMO_PROFILES: { outcomes: boolean[]; daysAgo: number[] }[] = [
-  { outcomes: [false, true, true, true], daysAgo: [7, 5, 3, 1] }, // strong, fresh
-  { outcomes: [true, true, false, true], daysAgo: [9, 6, 4, 2] }, // solid
-  { outcomes: [false, true, true], daysAgo: [14, 12, 9] }, // decent but due for review
-  { outcomes: [true, false, false], daysAgo: [6, 3, 1] }, // weak, recently missed
-  { outcomes: [true, true], daysAgo: [20, 17] }, // fading with time
-  { outcomes: [false, true], daysAgo: [8, 5] }, // middling
-];
+const DEMO_PROFILES: [number, boolean][][] = [
+  [[41, false], [39, true], [34, true], [25, true], [9, true]], // well spaced: high ground that holds
+  [[38, true], [36, true], [29, false], [28, true], [16, true]], // solid, starting to wear
+  [[33, false], [31, true], [24, true], [12, true], [2, true]], // strong and recent
+  [[30, true], [27, true]], // quick early success, then left alone: most of the way under
+  [[22, true], [20, false], [15, true], [6, true]], // recovering
+  [[17, true], [13, false], [5, false]], // keeps slipping
+  [[8, false], [4, true]], // just begun: little to go on
+]; // topics beyond these stay unanswered, under mist
 
 /**
  * Gives a new guest a few concepts already studied so Atlas, Ranks and Desk are not empty.
@@ -37,8 +38,8 @@ const DEMO_PROFILES: { outcomes: boolean[]; daysAgo: number[] }[] = [
  */
 export async function seedGuestProgress(userId: string, now: number = Date.now()): Promise<number> {
   const mid = await moduleId();
-  const { rows: concepts } = await adminPool.query<{ id: string; qid: string }>(
-    `SELECT c.id, (SELECT q.id FROM questions q WHERE q.concept_id = c.id ORDER BY q.id LIMIT 1) AS qid
+  const { rows: concepts } = await adminPool.query<{ id: string; qids: string[] }>(
+    `SELECT c.id, (SELECT array_agg(q.id ORDER BY q.created_at, q.id) FROM questions q WHERE q.concept_id = c.id) AS qids
        FROM concepts c
       WHERE c.module_id = $1 AND c.status = 'live'
         AND EXISTS (SELECT 1 FROM questions q WHERE q.concept_id = c.id)
@@ -47,29 +48,34 @@ export async function seedGuestProgress(userId: string, now: number = Date.now()
   );
   const count = Math.min(DEMO_PROFILES.length, concepts.length);
   const DAY = 86_400_000;
+  const attempts: { question_id: string; concept_id: string; is_correct: boolean; at: string }[] = [];
+  const knowledge: { concept_id: string; score: number; last_tested: string; history: unknown }[] = [];
   for (let i = 0; i < count; i++) {
     const concept = concepts[Math.floor((i * concepts.length) / count)]!;
-    const prof = DEMO_PROFILES[i]!;
     let score: number | null = null;
     let last: Date | null = null;
-    const history: { at: string; is_correct: boolean; score: number }[] = [];
-    for (let j = 0; j < prof.outcomes.length; j++) {
-      const at = now - prof.daysAgo[j]! * DAY;
-      score = nextScore(score, last, prof.outcomes[j]!, at);
+    const history = DEMO_PROFILES[i]!.map(([daysAgo, is_correct], j) => {
+      const at = now - daysAgo * DAY;
+      score = nextScore(score, last, is_correct, at);
       last = new Date(at);
-      history.push({ at: last.toISOString(), is_correct: prof.outcomes[j]!, score: Number(score.toFixed(4)) });
-      await adminPool.query(
-        `INSERT INTO attempts (user_id, question_id, concept_id, is_correct, user_answer, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6)`,
-        [userId, concept.qid, concept.id, prof.outcomes[j], DEMO_SEED_ANSWER, last],
-      );
-    }
-    await adminPool.query(
-      `INSERT INTO knowledge (user_id, concept_id, score, last_tested, history) VALUES ($1,$2,$3,$4,$5::jsonb)
-       ON CONFLICT (user_id, concept_id) DO NOTHING`,
-      [userId, concept.id, score, last, JSON.stringify(history)],
-    );
+      attempts.push({ question_id: concept.qids[j % concept.qids.length]!, concept_id: concept.id, is_correct, at: last.toISOString() });
+      return { at: last.toISOString(), is_correct, score: Number(score.toFixed(4)) };
+    });
+    knowledge.push({ concept_id: concept.id, score: history.at(-1)!.score, last_tested: history.at(-1)!.at, history });
   }
+  await adminPool.query(
+    `INSERT INTO attempts (user_id, question_id, concept_id, is_correct, user_answer, created_at)
+     SELECT $1, question_id, concept_id, is_correct, $2, at
+       FROM jsonb_to_recordset($3::jsonb) AS x(question_id uuid, concept_id uuid, is_correct boolean, at timestamptz)`,
+    [userId, DEMO_SEED_ANSWER, JSON.stringify(attempts)],
+  );
+  await adminPool.query(
+    `INSERT INTO knowledge (user_id, concept_id, score, last_tested, history)
+     SELECT $1, concept_id, score, last_tested, history
+       FROM jsonb_to_recordset($2::jsonb) AS x(concept_id uuid, score real, last_tested timestamptz, history jsonb)
+     ON CONFLICT (user_id, concept_id) DO NOTHING`,
+    [userId, JSON.stringify(knowledge)],
+  );
   // A sample exam two weeks out, so the readiness screen has something to forecast.
   await adminPool.query(
     `INSERT INTO exam_plans (user_id, module_id, exam_date) VALUES ($1,$2, (to_timestamp($3/1000.0) AT TIME ZONE 'UTC')::date + 14)

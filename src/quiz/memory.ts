@@ -79,8 +79,11 @@ const clampS = (s: number) => Math.min(MAX_S, Math.max(MIN_S, s));
 const retention = (days: number, s: number) => 2 ** (-Math.max(0, days) / s);
 const grow = (s: number, g: number, p: number) => clampS(s * (1 + g * (1 - p)));
 
-/** Work through a concept's answers, oldest first. `now` only matters when there are none. */
-export function fitMemory(reviews: Review[], now: number): Memory {
+/**
+ * Work through a concept's answers, oldest first. `now` only matters when there are none.
+ * `after` is given the state as it stood after each answer.
+ */
+export function fitMemory(reviews: Review[], now: number, after?: (m: Memory) => void): Memory {
   const m: Memory = { particles: prior(), last: now - UNSEEN_GAP_DAYS * DAY_MS, n: 0, expectedCorrect: 0, actualCorrect: 0 };
   let lapsedAt = -Infinity;
   for (const r of [...reviews].sort((a, b) => a.at - b.at)) {
@@ -102,6 +105,7 @@ export function fitMemory(reviews: Review[], now: number): Memory {
     m.n++;
     m.expectedCorrect += predicted;
     m.actualCorrect += r.correct ? 1 : 0;
+    after?.({ ...m });
   }
   return m;
 }
