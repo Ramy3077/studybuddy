@@ -94,7 +94,7 @@ export function relate(items: Material[]): Relations {
 }
 
 const wanted = (sim: number) => MIN_GAP * (1.05 + 1.9 * (1 - sim));
-const dist = (a: Place, b: Place) => Math.hypot(a.x - b.x, a.y - b.y);
+const dist = (a: Place, b: Place) => Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2); // Math.hypot is many times slower, and adding topics needs millions of these
 
 /** Lay out a whole module at once: related concepts close, unrelated ones far (stress majorisation). */
 function layoutAll(items: Material[], sim: number[][]): Place[] {

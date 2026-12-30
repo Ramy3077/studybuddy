@@ -22,6 +22,12 @@ const NOTES: Material[] = [
   { key: 'kmeans', week: 5, text: 'Clustering assigns points to the nearest centroid then moves each centroid' },
   { key: 'elbow', week: 5, text: 'The elbow and silhouette help choose how many clusters and centroids to keep' },
 ];
+/** Pure helpers out of the browser's atlas.js, as served. */
+const atlasPart = (names: string[], globals: Record<string, unknown> = {}) => {
+  const src = readFileSync(new URL('../web/atlas.js', import.meta.url), 'utf8');
+  const parts = names.map((n) => src.match(new RegExp(`^function ${n}\\([\\s\\S]*?\\n}\\n`, 'm'))![0]);
+  return vm.runInNewContext(`${parts.join('')};({ ${names.join(', ')} })`, { Math, Date, DAY, ...globals });
+};
 const gaps = (ps: Place[]) => ps.flatMap((p, i) => ps.slice(i + 1).map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
 
 describe('where topics sit', () => {
@@ -107,7 +113,61 @@ describe('recall through time', () => {
     expect(t.at(-1)![0]).toBe(EXAM);
   });
 
+  it('is exact at today and exam day, so one estimate never shows as two figures', () => {
+    // 0.5746 rounds to 55%, but 0.575 (the same, rounded once already) to 60%.
+    const rnd = random(3);
+    for (let i = 0; i < 40; i++) {
+      const rs = hist(...Array.from({ length: 1 + Math.floor(rnd() * 5) }, (): [boolean, number] => [rnd() < 0.7, 1 + rnd() * 40]));
+      const m = fitMemory(rs, NOW), t = recallTrack(rs, NOW, EXAM);
+      expect(t.find((p) => p[0] === NOW)![1]).toBe(recallAt(m, NOW).mean);
+      expect(t.at(-1)![1]).toBe(recallAt(m, EXAM).mean);
+    }
+  });
+
+  it('stays close to the model between its points too, past and future', () => {
+    const { estimateAt } = atlasPart(['estimateAt']);
+    const rnd = random(7);
+    let worst = 0;
+    for (let i = 0; i < 60; i++) {
+      const rs = hist(...Array.from({ length: 1 + Math.floor(rnd() * 6) }, (): [boolean, number] => [rnd() < 0.65, 1 + rnd() * 150])).sort((a, b) => a.at - b.at);
+      const track = recallTrack(rs, NOW, EXAM);
+      for (let j = 0; j < 30; j++) {
+        const t = rs[0]!.at + rnd() * (EXAM - rs[0]!.at);
+        const then = fitMemory(rs.filter((r) => r.at <= t), t);
+        worst = Math.max(worst, Math.abs(estimateAt({ track }, t).mean - recallAt(then, t).mean));
+      }
+    }
+    expect(worst).toBeLessThan(0.035);
+  });
+
+  it('refits once per answer, not once per answer per picture', () => {
+    const long = Array.from({ length: 300 }, (_, i): Review => ({ at: NOW - (300 - i) * 0.5 * DAY, correct: i % 4 !== 0, guess: 0.25 }));
+    const seen: number[] = [];
+    fitMemory(long, NOW, (m) => seen.push(recallAt(m, NOW).mean));
+    expect(seen).toHaveLength(300);
+    for (const k of [1, 2, 150, 300]) expect(seen[k - 1]).toBe(recallAt(fitMemory(long.slice(0, k), NOW), NOW).mean);
+  });
+
   it('has nothing to say about a topic never answered', () => expect(recallTrack([], NOW, EXAM)).toEqual([]));
+});
+
+describe('what the screen says', () => {
+  const data = { now: NOW, end: EXAM, status: 'upcoming', exam_date: '2027-01-24' };
+  const { onDate, evidence } = atlasPart(['onDate', 'evidence'], { atlas: { data }, dated: () => true, plural: (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}` });
+
+  it('names exam day by its date, not by counting hours, which clock changes throw off', () => {
+    // Just after midnight in London, ten days before an exam on 30 October: 240 hours on is 29 October, 23:15.
+    Object.assign(data, { exam_date: '2026-10-30', end: new Date('2026-10-29T23:15').getTime() });
+    expect([onDate(data.end).getMonth(), onDate(data.end).getDate()]).toEqual([9, 30]);
+    expect(onDate(NOW).getTime()).toBe(NOW);
+  });
+
+  it('counts the days since an answer the way the plan beside it does', () => {
+    const reviews = hist([true, 6.6]);
+    const plan = planSession([{ id: 'a', name: 'A', next_type: 'mcq', reviews }], NOW, EXAM);
+    expect(plan.items[0]!.why).toContain('6 days ago');
+    expect(evidence({ answers: 1, correct: 1, evidence: 'thin', events: [[reviews[0]!.at, 1]] })).toContain('6 days ago');
+  });
 });
 
 describe('the best fifteen minutes', () => {
@@ -120,7 +180,7 @@ describe('the best fifteen minutes', () => {
   const worth = (c: ReturnType<typeof make>[number]) => { const m = fitMemory(c.reviews, NOW); return recallIfRevised(m, NOW, EXAM) - recallAt(m, EXAM).mean; };
 
   it('finds the best combination that fits, checked against every combination', () => {
-    for (let run = 0; run < 12; run++) {
+    for (let run = 0; run < 40; run++) {
       const cs = make(9);
       const plan = planSession(cs, NOW, EXAM);
       let best = 0;
@@ -131,7 +191,7 @@ describe('the best fifteen minutes', () => {
         if (t <= 15) best = Math.max(best, g);
       }
       expect(plan.used).toBeLessThanOrEqual(15);
-      expect(plan.items.reduce((s, i) => s + i.gain, 0)).toBeCloseTo(best, 1);
+      expect(plan.items.reduce((s, i) => s + gain[cs.findIndex((c) => c.id === i.concept_id)]!, 0)).toBeCloseTo(best, 9);
     }
   });
 

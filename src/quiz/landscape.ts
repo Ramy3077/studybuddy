@@ -12,7 +12,7 @@ import { linksBetween, placeAll, relate, type Link, type Material, type Place, t
 const DAY_MS = 86_400_000;
 /** With no exam date the view still looks ahead, but only this far. */
 export const OPEN_HORIZON_DAYS = 14;
-/** Each snapshot refits a prefix of the answers, so a very long history is thinned to this many. */
+/** A very long history is thinned to this many snapshots, to keep the answer small. */
 const MAX_SNAPSHOTS = 40;
 
 export const SESSION_MINUTES = 15;
@@ -28,7 +28,8 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 const point = (m: Memory, t: number): Point => {
   const e = recallAt(m, t);
-  return [Math.round(t), r3(e.mean), r3(e.low), r3(e.high)];
+  // The mean is not rounded: the screen rounds it to 5%, and rounding twice can give a different figure.
+  return [Math.round(t), e.mean, r3(e.low), r3(e.high)];
 };
 
 /**
@@ -42,15 +43,18 @@ export function recallTrack(reviews: Review[], now: number, end: number): Point[
   const cuts = new Set<number>([rs.length]);
   for (let k = 1; k <= rs.length; k += step) cuts.add(Math.round(k));
   const at = [...cuts].sort((a, b) => a - b);
+  const states: Memory[] = [];
+  fitMemory(rs, now, (m) => states.push(m));
   const out: Point[] = [];
   at.forEach((k, i) => {
-    const m = fitMemory(rs.slice(0, k), now);
+    const m = states[k - 1]!;
     const from = rs[k - 1]!.at;
     const last = i === at.length - 1;
     const to = last ? Math.max(from, now) : rs[at[i + 1]! - 1]!.at;
     const days = (to - from) / DAY_MS;
-    const n = days < 0.5 ? 1 : days < 3 ? 3 : 7;
-    for (let s = 0; s <= n; s++) out.push(point(m, from + (to - from) * (s / n) ** 2));
+    // Recall bends most just after an answer, so a long stretch is sampled mostly there.
+    const [n, bend] = days < 0.5 ? [1, 1] : days < 3 ? [3, 2] : [8, 3];
+    for (let s = 0; s <= n; s++) out.push(point(m, from + (to - from) * (s / n) ** bend));
     if (last && end > to) for (const t of ahead(to, end)) out.push(point(m, t));
   });
   return out;
@@ -132,8 +136,8 @@ export function planSession(concepts: Candidate['c'][], now: number, end: number
           : days >= 7
             ? `Last answered ${when}. Going back after a gap is what makes it last.`
             : `Last answered ${when}, and there is still little to hold it in place.`;
-    const track: [number, number][] = [now, ...ahead(now, end)].map((t) => [Math.round(t), r3(recallIfRevised(m, now, t))]);
-    return { concept_id: c.id, name: c.name, minutes: cost, before: before === null ? null : r3(before), after: r3(after), gain: r3(gain), why, track };
+    const track: [number, number][] = [now, ...ahead(now, end)].map((t) => [Math.round(t), recallIfRevised(m, now, t)]);
+    return { concept_id: c.id, name: c.name, minutes: cost, before, after, gain, why, track };
   });
   const note = !items.length
     ? resting
