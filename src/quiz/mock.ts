@@ -177,11 +177,14 @@ async function readOpenPaper(userId: string, exam: ExamRow, now: number): Promis
 
 /** Save one answer while the paper is open. The server's clock decides. */
 export async function saveAnswer(userId: string, examId: string, position: number, answer: string, now = Date.now()): Promise<void> {
+  // The share lock waits for a hand-in that is already recording, then sees the
+  // paper is closed. Without it a late save could replace an answer after marking.
   const { rowCount } = await adminPool.query(
-    `UPDATE mock_exam_items i SET answer = $4
-       FROM mock_exams e
-      WHERE e.id = i.exam_id AND e.id = $1 AND e.user_id = $2 AND i.position = $3
-        AND e.submitted_at IS NULL AND e.deadline >= to_timestamp($5/1000.0)`,
+    `WITH e AS (
+       SELECT id FROM mock_exams
+        WHERE id = $1 AND user_id = $2 AND submitted_at IS NULL AND deadline >= to_timestamp($5/1000.0)
+          FOR SHARE)
+     UPDATE mock_exam_items i SET answer = $4 FROM e WHERE i.exam_id = e.id AND i.position = $3`,
     [examId, userId, position, answer, now - GRACE_MS],
   );
   if (rowCount) return;
@@ -195,47 +198,65 @@ export async function saveAnswer(userId: string, examId: string, position: numbe
  * Hand in the paper: grade every saved answer, then record them. Grading runs
  * first, outside the transaction, because free-text answers may need a slow
  * model call; if it fails nothing is recorded and the student can hand in again.
- * Setting submitted_at claims the paper, so a double submit records it once.
+ * The paper is then locked and claimed, so a double submit records it once. If
+ * an answer was saved while marking ran (another tab), that answer is marked too.
  *
  * Answered questions become normal attempts and feed spaced repetition. Blank
  * ones do not: running out of time says nothing about memory.
  */
 export async function submitExam(userId: string, examId: string, now = Date.now()): Promise<Debrief> {
-  const { exam, items } = await withUser(userId, async (db) => {
-    const exam = await findExam(db, examId);
-    const { rows } = await db.query<{ position: number; question_id: string; answer: string }>(
-      'SELECT position, question_id, answer FROM mock_exam_items WHERE exam_id = $1 ORDER BY position',
-      [examId],
-    );
-    return { exam, items: rows };
-  });
-  if (!exam.submitted_at) {
-    const keys = await loadGradable(items.map((i) => i.question_id));
-    const graded = await Promise.all(
-      items.map(async (i) => {
-        const answer = i.answer.trim();
-        const verdict = answer ? await judge(keys.get(i.question_id)!, answer) : { is_correct: false, feedback: '' };
-        return { ...i, answer, ...verdict };
-      }),
-    );
-    await withAdmin(async (db) => {
-      const claim = await db.query(
-        `UPDATE mock_exams SET submitted_at = LEAST(to_timestamp($3/1000.0), deadline)
-          WHERE id = $1 AND user_id = $2 AND submitted_at IS NULL`,
-        [examId, userId, now],
-      );
-      if (!claim.rowCount) return;
-      for (const [n, g] of graded.entries()) {
-        await db.query(
-          'UPDATE mock_exam_items SET answer = $3, is_correct = $4, feedback = $5 WHERE exam_id = $1 AND position = $2',
-          [examId, g.position, g.answer, g.is_correct, g.feedback],
-        );
-        // A millisecond apart keeps "most recent attempt" well defined.
-        if (g.answer) await recordAttempt(db, userId, keys.get(g.question_id)!, g.answer, g.is_correct, now + n);
-      }
-    });
+  const verdicts = new Map<string, { is_correct: boolean; feedback: string }>();
+  for (let tries = 0; !(await markAndRecord(userId, examId, now, verdicts)); tries++) {
+    if (tries >= 4) throw fail(409, 'answers were still being saved, please hand in again');
   }
   return buildDebrief(userId, await withUser(userId, (db) => findExam(db, examId)));
+}
+
+const PAPER_ITEMS = 'SELECT position, question_id, answer FROM mock_exam_items WHERE exam_id = $1 ORDER BY position';
+type PaperItem = { position: number; question_id: string; answer: string };
+
+/** One marking pass. False if the paper changed under it; `verdicts` keeps what is already marked. */
+async function markAndRecord(
+  userId: string,
+  examId: string,
+  now: number,
+  verdicts: Map<string, { is_correct: boolean; feedback: string }>,
+): Promise<boolean> {
+  const { exam, items } = await withUser(userId, async (db) => {
+    const exam = await findExam(db, examId);
+    return { exam, items: (await db.query<PaperItem>(PAPER_ITEMS, [examId])).rows };
+  });
+  if (exam.submitted_at) return true;
+  const keyOf = (i: PaperItem) => `${i.question_id}:${i.answer}`;
+  const keys = await loadGradable(items.map((i) => i.question_id));
+  if (items.some((i) => !keys.has(i.question_id))) return false; // the question bank was just re-imported
+  await Promise.all(
+    items.map(async (i) => {
+      if (verdicts.has(keyOf(i))) return;
+      const answer = i.answer.trim();
+      verdicts.set(keyOf(i), answer ? await judge(keys.get(i.question_id)!, answer) : { is_correct: false, feedback: '' });
+    }),
+  );
+  // The answers were given before the deadline, however late the paper is handed in.
+  const answeredAt = Math.min(now, exam.deadline.getTime());
+  return withAdmin(async (db) => {
+    const open = await db.query('SELECT 1 FROM mock_exams WHERE id = $1 AND user_id = $2 AND submitted_at IS NULL FOR UPDATE', [examId, userId]);
+    if (!open.rowCount) return true;
+    const current = (await db.query<PaperItem>(PAPER_ITEMS, [examId])).rows;
+    if (current.map(keyOf).join('\n') !== items.map(keyOf).join('\n')) return false;
+    await db.query('UPDATE mock_exams SET submitted_at = to_timestamp($2/1000.0) WHERE id = $1', [examId, answeredAt]);
+    for (const [n, i] of items.entries()) {
+      const { is_correct, feedback } = verdicts.get(keyOf(i))!;
+      const answer = i.answer.trim();
+      await db.query(
+        'UPDATE mock_exam_items SET answer = $3, is_correct = $4, feedback = $5 WHERE exam_id = $1 AND position = $2',
+        [examId, i.position, answer, is_correct, feedback],
+      );
+      // A millisecond apart keeps "most recent attempt" well defined.
+      if (answer) await recordAttempt(db, userId, keys.get(i.question_id)!, answer, is_correct, answeredAt + n);
+    }
+    return true;
+  });
 }
 
 /** Throw away an open paper without grading it. */

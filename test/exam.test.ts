@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createApp } from '../src/server/app.js';
-import { adminPool, withUser } from '../src/db/pool.js';
-import { assemblePaper, type Candidate } from '../src/quiz/mock.js';
+import { adminPool, withAdmin, withUser } from '../src/db/pool.js';
+import { getLlmProvider } from '../src/providers/llm.js';
+import { assemblePaper, submitExam, type Candidate } from '../src/quiz/mock.js';
 import { createFreeForm, createMcq, createUser, deleteUser, type TestUser } from './helpers.js';
 
 const app = createApp();
@@ -151,6 +152,52 @@ describe('mock exam over HTTP', () => {
     expect(late).toMatchObject({ status: 409, body: { error: 'time is up' } });
     expect((await http(alice, 'GET', `/api/mock/${paper.id}`)).body).toMatchObject({ state: 'time_up', remaining_ms: 0 });
     expect((await http(alice, 'POST', `/api/mock/${paper.id}/submit`)).body).toMatchObject({ correct: 1, blank: 5 });
+  });
+
+  it('an answer the server accepted while marking was running is marked too', async () => {
+    await pair();
+    const paper = await start(alice);
+    const free = paper.items.find((i: any) => i.type === 'free_form');
+    const mcq = paper.items.find((i: any) => i.type === 'mcq');
+    const put = (i: any, answer: string) => http(alice, 'PUT', `/api/mock/${paper.id}/answers/${i.position}`, { answer });
+    await put(free, FREE_ANSWER);
+    const llm = getLlmProvider();
+    const real = llm.complete.bind(llm);
+    const spy = vi.spyOn(llm, 'complete').mockImplementation(async (a) => {
+      expect((await put(mcq, 'right')).status).toBe(200); // a second tab saves during the slow model call
+      return real(a);
+    });
+    try {
+      expect((await http(alice, 'POST', `/api/mock/${paper.id}/submit`)).body).toMatchObject({ correct: 2, blank: 4 });
+      expect(spy).toHaveBeenCalledTimes(1); // the unchanged answer is not paid for twice
+    } finally { spy.mockRestore(); }
+  });
+
+  it('an answer that arrives as the paper is being recorded can not replace the marked one', async () => {
+    await pair();
+    const paper = await start(alice);
+    let late!: Promise<{ status: number }>;
+    await withAdmin(async (db) => {
+      await db.query('UPDATE mock_exams SET submitted_at = now() WHERE id = $1', [paper.id]);
+      await db.query(`UPDATE mock_exam_items SET answer = 'wrong a', is_correct = false WHERE exam_id = $1`, [paper.id]);
+      late = http(alice, 'PUT', `/api/mock/${paper.id}/answers/1`, { answer: 'right' });
+      await new Promise((r) => setTimeout(r, 150)); // let it reach the lock
+    });
+    expect((await late).status).toBe(409);
+    const { rows } = await adminPool.query('SELECT answer FROM mock_exam_items WHERE exam_id = $1 AND position = 1', [paper.id]);
+    expect(rows[0].answer).toBe('wrong a');
+  });
+
+  it('a paper handed in weeks late counts from when it was answered, not from today', async () => {
+    await pair();
+    const paper = await start(alice);
+    const item = paper.items.find((i: any) => i.type === 'mcq');
+    await http(alice, 'PUT', `/api/mock/${paper.id}/answers/${item.position}`, { answer: 'right' });
+    await submitExam(alice.id, paper.id, Date.now() + 21 * 86_400_000);
+    const { rows } = await adminPool.query(
+      `SELECT a.created_at <= e.deadline + interval '1 second' AS on_time, k.last_tested <= e.deadline + interval '1 second' AS k_on_time
+         FROM attempts a JOIN mock_exams e ON e.user_id = a.user_id JOIN knowledge k ON k.user_id = a.user_id WHERE a.user_id = $1`, [alice.id]);
+    expect(rows).toEqual([{ on_time: true, k_on_time: true }]);
   });
 
   it('refuses users who are not enrolled, bad ids and silly sizes', async () => {
