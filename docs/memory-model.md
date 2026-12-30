@@ -41,6 +41,8 @@ answers the student's own record takes over.
 
 - **No answers:** "No data yet" and no number.
 - **Fewer than 4 answers:** labelled "rough guess, little data".
+- **Last answer wrong:** never labelled "Likely". The model assumes the explanation was read, which resets the
+  fading, so the figure just after a miss can still be about 70%. The label waits for a right answer.
 - Figures are rounded to 5% and always come with their range.
 - After 8 answers, "How this is worked out" shows how many right answers the model expected, each forecast made
   before seeing the answer, against how many there were.
