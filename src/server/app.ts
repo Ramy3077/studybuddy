@@ -11,6 +11,7 @@ import { createSession, listSessions, revokeOtherSessions, revokeSession } from 
 import { requireAuth, type AuthVars } from '../auth/middleware.js';
 import { rateLimit } from './ratelimit.js';
 import { examRoutes } from './exam.js';
+import { questionsUnderExam } from '../quiz/mock.js';
 import { selectQuestions } from '../quiz/select.js';
 import { gradeAndRecord } from '../quiz/grade.js';
 import { buildWhyContext, streamWhy } from '../quiz/why.js';
@@ -42,6 +43,7 @@ async function moduleIdForSlug(slug: string): Promise<string | null> {
  * a user can only ever see their own enrolment/attempt rows:
  *  - enrolled:      user is enrolled in the question's module
  *  - lastIncorrect: the user's most recent attempt on this question was wrong
+ *  - underExam:     the question is on a mock paper the user is sitting right now
  * Used to gate the write path (must be enrolled) and the "why"/answer-key
  * endpoints (must have already answered this question and gotten it wrong) so
  * the answer key is never an oracle for un-attempted questions.
@@ -59,9 +61,12 @@ async function questionAccess(userId: string, questionId: string) {
                     ORDER BY a.created_at DESC LIMIT 1), false) AS last_incorrect`,
       [questionId],
     );
-    return rows[0] ?? { enrolled: false, attempted: false, last_incorrect: false };
+    const underExam = (await questionsUnderExam(db)).includes(questionId);
+    return { ...(rows[0] ?? { enrolled: false, attempted: false, last_incorrect: false }), underExam };
   });
 }
+
+const UNDER_EXAM = { error: 'This question is on the mock exam you have open. Hand that in first.' };
 
 /** Parse "uuid,uuid". Empty when absent, null when malformed. */
 function idList(raw: string | undefined): string[] | null {
@@ -301,7 +306,7 @@ export function createApp() {
       if (enrolled.rowCount === 0) return { enrolled: false, questions: [] as unknown[] };
       const questions = await selectQuestions(db, moduleId, limit, Date.now(), {
         conceptIds: conceptIds.length ? conceptIds : undefined,
-        exclude,
+        exclude: [...exclude, ...(await questionsUnderExam(db))],
       });
       return { enrolled: true, questions };
     });
@@ -332,6 +337,7 @@ export function createApp() {
     // Must be enrolled in the question's module to record a counting attempt.
     const access = await questionAccess(userId, parsed.data.question_id);
     if (!access.enrolled) return c.json({ error: 'not enrolled in this question\'s module' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
 
     // The grade is computed SERVER-SIDE; the client never sends is_correct.
     const result = await gradeAndRecord(userId, parsed.data.question_id, parsed.data.answer);
@@ -350,6 +356,7 @@ export function createApp() {
     // gotten wrong — never an oracle for un-attempted questions.
     const access = await questionAccess(userId, questionId);
     if (!access.enrolled) return c.json({ error: 'not enrolled' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
     if (!access.last_incorrect) return c.json({ error: 'answer the question (incorrectly) first' }, 403);
     try {
       const ctx = await buildWhyContext(questionId);
@@ -370,6 +377,7 @@ export function createApp() {
 
     const access = await questionAccess(userId, questionId);
     if (!access.enrolled) return c.json({ error: 'not enrolled' }, 403);
+    if (access.underExam) return c.json(UNDER_EXAM, 409);
     if (!access.last_incorrect) return c.json({ error: 'answer the question (incorrectly) first' }, 403);
 
     let ctx;

@@ -200,6 +200,26 @@ describe('mock exam over HTTP', () => {
     expect(rows).toEqual([{ on_time: true, k_on_time: true }]);
   });
 
+  it('practice does not reveal the answers to questions on the paper being sat', async () => {
+    await pair();
+    const paper = await start(alice, 6); // all six questions in the module
+    const ids = (await adminPool.query('SELECT question_id FROM mock_exam_items WHERE exam_id = $1', [paper.id])).rows.map((r) => r.question_id);
+    // A miss from before the paper would otherwise unlock the explanation, which holds the answer.
+    await adminPool.query('INSERT INTO attempts (user_id, question_id, concept_id, is_correct) SELECT $1, id, concept_id, false FROM questions WHERE id = $2', [alice.id, ids[0]]);
+    expect((await http(alice, 'GET', `/api/quiz/next?module=${slug}&limit=20`)).body.questions).toEqual([]);
+    for (const r of [
+      await http(alice, 'POST', '/api/quiz/answer', { question_id: ids[0], answer: 'x' }),
+      await http(alice, 'GET', `/api/quiz/why/context?question_id=${ids[0]}`),
+      await http(alice, 'GET', `/api/quiz/why?question_id=${ids[0]}`),
+    ]) {
+      expect(r.status).toBe(409);
+      expect(r.body).not.toHaveProperty('correct_answer');
+    }
+    // An abandoned paper stops blocking practice once its time has run out.
+    await adminPool.query(`UPDATE mock_exams SET deadline = now() - interval '1 minute' WHERE id = $1`, [paper.id]);
+    expect((await http(alice, 'POST', '/api/quiz/answer', { question_id: ids[0], answer: 'x' })).status).toBe(200);
+  });
+
   it('refuses users who are not enrolled, bad ids and silly sizes', async () => {
     await pair();
     const outsider = await createUser();

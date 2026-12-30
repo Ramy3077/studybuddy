@@ -259,6 +259,19 @@ async function markAndRecord(
   });
 }
 
+/**
+ * Questions on papers whose clock is still running. Practice must not serve them
+ * or show their answers: the answer could be copied straight into the paper.
+ */
+export async function questionsUnderExam(db: Pick<Db, 'query'>, now = Date.now()): Promise<string[]> {
+  const { rows } = await db.query<{ question_id: string }>(
+    `SELECT i.question_id FROM mock_exam_items i JOIN mock_exams e ON e.id = i.exam_id
+      WHERE e.user_id = app_current_user_id() AND e.submitted_at IS NULL AND e.deadline >= to_timestamp($1/1000.0)`,
+    [now - GRACE_MS],
+  );
+  return rows.map((r) => r.question_id);
+}
+
 /** Throw away an open paper without grading it. */
 export async function discardExam(userId: string, examId: string): Promise<void> {
   const { rowCount } = await adminPool.query(
