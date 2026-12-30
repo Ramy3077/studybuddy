@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { adminPool } from '../db/pool.js';
+import type pg from 'pg';
+import { adminPool, withAdmin } from '../db/pool.js';
 import { getLlmProvider } from '../providers/llm.js';
 import { parseJsonLoose } from '../util/json.js';
 import { collapseWs, countWords, tokenOverlap } from '../util/text.js';
@@ -74,6 +75,53 @@ Return: {"is_correct": true|false, "feedback": "one or two sentences"}`;
   return { is_correct, feedback };
 }
 
+export interface GradableQuestion {
+  id: string;
+  type: 'mcq' | 'free_form';
+  question: string;
+  correct_answer: string;
+  explanation: string;
+  concept_id: string;
+  key_facts: string[] | null;
+}
+
+/** Load questions with their answer keys. Owner connection only: never expose the result ungraded. */
+export async function loadGradable(ids: string[]): Promise<Map<string, GradableQuestion>> {
+  const { rows } = await adminPool.query<GradableQuestion>(
+    `SELECT q.id, q.type, q.question, q.correct_answer, q.explanation, q.concept_id, c.key_facts
+       FROM questions q JOIN concepts c ON c.id = q.concept_id
+      WHERE q.id = ANY($1::uuid[])`,
+    [ids],
+  );
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** Decide whether an answer is right. Reads and writes nothing. */
+export async function judge(q: GradableQuestion, answer: string): Promise<{ is_correct: boolean; feedback: string }> {
+  if (q.type === 'mcq') {
+    const is_correct = isMcqCorrect(answer, q.correct_answer);
+    return { is_correct, feedback: is_correct ? 'Correct.' : 'Incorrect.' };
+  }
+  return gradeFreeForm(q.question, q.correct_answer, q.key_facts ?? [], answer);
+}
+
+/** Write one graded attempt and its knowledge update. Call inside an owner transaction. */
+export async function recordAttempt(
+  db: Pick<pg.Pool, 'query'>,
+  userId: string,
+  q: Pick<GradableQuestion, 'id' | 'concept_id'>,
+  answer: string,
+  isCorrect: boolean,
+  now: number,
+): Promise<number> {
+  await db.query(
+    `INSERT INTO attempts (user_id, question_id, concept_id, is_correct, user_answer, created_at)
+     VALUES ($1,$2,$3,$4,$5, to_timestamp($6/1000.0))`,
+    [userId, q.id, q.concept_id, isCorrect, answer.slice(0, 8000), now],
+  );
+  return updateKnowledge(db, userId, q.concept_id, isCorrect, now);
+}
+
 /**
  * Grade an answer SERVER-SIDE and record the attempt. The is_correct value is
  * computed here and never read from the client. The attempt + knowledge update
@@ -86,54 +134,10 @@ export async function gradeAndRecord(
   answer: string,
   now: number = Date.now(),
 ): Promise<GradeResult> {
-  const { rows } = await adminPool.query<{
-    id: string;
-    type: 'mcq' | 'free_form';
-    question: string;
-    correct_answer: string;
-    explanation: string;
-    concept_id: string;
-    name: string;
-    key_facts: string[];
-  }>(
-    `SELECT q.id, q.type, q.question, q.correct_answer, q.explanation, q.concept_id, c.name, c.key_facts
-       FROM questions q JOIN concepts c ON c.id = q.concept_id
-      WHERE q.id = $1`,
-    [questionId],
-  );
-  const q = rows[0];
+  const q = (await loadGradable([questionId])).get(questionId);
   if (!q) throw Object.assign(new Error('question not found'), { status: 404 });
-
-  let is_correct: boolean;
-  let feedback = '';
-  if (q.type === 'mcq') {
-    is_correct = isMcqCorrect(answer, q.correct_answer);
-    feedback = is_correct ? 'Correct.' : 'Incorrect.';
-  } else {
-    const g = await gradeFreeForm(q.question, q.correct_answer, q.key_facts ?? [], answer);
-    is_correct = g.is_correct;
-    feedback = g.feedback;
-  }
-
-  // Record attempt + knowledge atomically via the owner connection.
-  const client = await adminPool.connect();
-  let score = 0;
-  try {
-    await client.query('BEGIN');
-    await client.query(
-      `INSERT INTO attempts (user_id, question_id, concept_id, is_correct, user_answer)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [userId, questionId, q.concept_id, is_correct, answer.slice(0, 8000)],
-    );
-    score = await updateKnowledge(client, userId, q.concept_id, is_correct, now);
-    await client.query('COMMIT');
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw e;
-  } finally {
-    client.release();
-  }
-
+  const { is_correct, feedback } = await judge(q, answer);
+  const score = await withAdmin((db) => recordAttempt(db, userId, q, answer, is_correct, now));
   return {
     is_correct,
     correct_answer: q.correct_answer,

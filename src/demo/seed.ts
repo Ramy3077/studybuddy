@@ -70,6 +70,12 @@ export async function seedGuestProgress(userId: string, now: number = Date.now()
       [userId, concept.id, score, last, JSON.stringify(history)],
     );
   }
+  // A sample exam two weeks out, so the readiness screen has something to forecast.
+  await adminPool.query(
+    `INSERT INTO exam_plans (user_id, module_id, exam_date) VALUES ($1,$2, (to_timestamp($3/1000.0) AT TIME ZONE 'UTC')::date + 14)
+     ON CONFLICT DO NOTHING`,
+    [userId, mid, now],
+  );
   return count;
 }
 

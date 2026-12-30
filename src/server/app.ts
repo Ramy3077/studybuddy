@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { createSession, listSessions, revokeOtherSessions, revokeSession } from '../auth/sessions.js';
 import { requireAuth, type AuthVars } from '../auth/middleware.js';
 import { rateLimit } from './ratelimit.js';
+import { examRoutes } from './exam.js';
 import { selectQuestions } from '../quiz/select.js';
 import { gradeAndRecord } from '../quiz/grade.js';
 import { buildWhyContext, streamWhy } from '../quiz/why.js';
@@ -60,6 +61,12 @@ async function questionAccess(userId: string, questionId: string) {
     );
     return rows[0] ?? { enrolled: false, attempted: false, last_incorrect: false };
   });
+}
+
+/** Parse "uuid,uuid". Empty when absent, null when malformed. */
+function idList(raw: string | undefined): string[] | null {
+  const ids = (raw ?? '').split(',').filter(Boolean);
+  return z.array(z.string().uuid()).max(50).safeParse(ids).success ? ids : null;
 }
 
 export function createApp() {
@@ -179,6 +186,11 @@ export function createApp() {
   api.use('/quiz/*', requireAuth);
   api.use('/leaderboard', requireAuth);
   api.use('/stats', requireAuth);
+  api.use('/readiness', requireAuth);
+  api.use('/exam-date', requireAuth);
+  api.use('/mock', requireAuth);
+  api.use('/mock/*', requireAuth);
+  examRoutes(api, moduleIdForSlug);
 
   // ---- sessions: list and revoke ------------------------------------------
   api.post('/auth/logout', async (c) => {
@@ -223,8 +235,14 @@ export function createApp() {
   });
 
   api.get('/modules', async (c) => {
-    const { rows } = await adminPool.query('SELECT slug, name FROM modules ORDER BY name');
-    return c.json({ modules: rows });
+    const { rows } = await adminPool.query(
+      `SELECT m.slug, m.name, count(q.id)::int AS questions
+         FROM modules m
+         LEFT JOIN concepts c ON c.module_id = m.id AND c.status = 'live'
+         LEFT JOIN questions q ON q.concept_id = c.id
+        GROUP BY m.id ORDER BY m.name`,
+    );
+    return c.json({ modules: rows, default: config.moduleSlug });
   });
 
   const EnrollBody = z.object({ slug: z.string().default(config.moduleSlug) });
@@ -269,13 +287,20 @@ export function createApp() {
     const limit = Math.min(20, Math.max(1, parseInt(c.req.query('limit') ?? '5', 10) || 5));
     const moduleId = await moduleIdForSlug(c.req.query('module') ?? config.moduleSlug);
     if (!moduleId) return c.json({ error: 'unknown module' }, 404);
+    // Optional comma-separated ids: revise only these concepts / do not repeat these questions.
+    const conceptIds = idList(c.req.query('concepts'));
+    const exclude = idList(c.req.query('exclude'));
+    if (!conceptIds || !exclude) return c.json({ error: 'invalid id list' }, 400);
     const result = await withUser(userId, async (db) => {
       const enrolled = await db.query(
         'SELECT 1 FROM module_enrollments WHERE user_id = app_current_user_id() AND module_id = $1',
         [moduleId],
       );
       if (enrolled.rowCount === 0) return { enrolled: false, questions: [] as unknown[] };
-      const questions = await selectQuestions(db, moduleId, limit);
+      const questions = await selectQuestions(db, moduleId, limit, Date.now(), {
+        conceptIds: conceptIds.length ? conceptIds : undefined,
+        exclude,
+      });
       return { enrolled: true, questions };
     });
     if (!result.enrolled) return c.json({ error: 'not enrolled in module' }, 403);
@@ -388,17 +413,22 @@ export function createApp() {
 
   api.get('/stats', async (c) => {
     const userId = c.get('userId');
+    const moduleId = await moduleIdForSlug(c.req.query('module') ?? config.moduleSlug);
+    if (!moduleId) return c.json({ error: 'unknown module' }, 404);
     const data = await withUser(userId, async (db) => {
       const totals = await db.query(
         `SELECT count(*)::int AS answered,
-                count(*) FILTER (WHERE is_correct)::int AS correct
-           FROM attempts WHERE user_id = app_current_user_id()`,
+                count(*) FILTER (WHERE a.is_correct)::int AS correct
+           FROM attempts a JOIN concepts c ON c.id = a.concept_id
+          WHERE a.user_id = app_current_user_id() AND c.module_id = $1`,
+        [moduleId],
       );
       const concepts = await db.query(
         `SELECT c.id, c.name, c.week, k.score, k.last_tested
            FROM knowledge k JOIN concepts c ON c.id = k.concept_id
-          WHERE k.user_id = app_current_user_id()
+          WHERE k.user_id = app_current_user_id() AND c.module_id = $1
           ORDER BY k.score ASC NULLS FIRST`,
+        [moduleId],
       );
       return { totals: totals.rows[0], concepts: concepts.rows };
     });

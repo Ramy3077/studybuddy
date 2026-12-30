@@ -42,6 +42,13 @@ function toCitation(c: RetrievedChunk, quote: string): WhyCitation {
   };
 }
 
+/** The passage a question was written from: its evidence quote inside the real chunk. */
+export function primaryCitation(evidenceQuote: string, hostChunks: RetrievedChunk[]): WhyCitation | null {
+  const host = hostChunks.find((c) => isVerbatimSubstring(evidenceQuote, c.text)) ?? hostChunks[0];
+  if (!host) return null;
+  return toCitation(host, isVerbatimSubstring(evidenceQuote, host.text) ? evidenceQuote : cleanVerbatimSpan(host.text, 8, 28));
+}
+
 /**
  * Build the GROUNDED citation context for a wrong answer. Citations are derived
  * server-side from real chunks (never from the model), so the exact passage,
@@ -71,11 +78,10 @@ export async function buildWhyContext(questionId: string): Promise<WhyContext> {
 
   // 1) Primary citation: the chunk that contains the question's evidence quote.
   const hostChunks = await getChunksByIds(adminPool, q.source_chunk_ids);
-  const host = hostChunks.find((c) => isVerbatimSubstring(q.evidence_quote, c.text)) ?? hostChunks[0];
-  if (host) {
-    const quote = isVerbatimSubstring(q.evidence_quote, host.text) ? q.evidence_quote : cleanVerbatimSpan(host.text, 8, 28);
-    citations.push(toCitation(host, quote));
-    seen.add(host.id);
+  const primary = primaryCitation(q.evidence_quote, hostChunks);
+  if (primary) {
+    citations.push(primary);
+    seen.add(primary.chunk_id);
   }
 
   // 2) Additional support via vector search over the question + correct answer.
