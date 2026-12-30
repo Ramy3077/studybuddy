@@ -23,7 +23,7 @@ export const DEMO_SEED_ANSWER = '[demo seed]';
 const DEMO_PROFILES: [number, boolean][][] = [
   [[41, false], [39, true], [34, true], [25, true], [9, true]], // well spaced: high ground that holds
   [[38, true], [36, true], [29, false], [28, true], [16, true]], // solid, starting to wear
-  [[33, false], [31, true], [24, true], [12, true], [3, true]], // strong and recent
+  [[33, false], [31, true], [24, true], [12, true], [2, true]], // strong and recent
   [[30, true], [27, true]], // quick early success, then left alone: most of the way under
   [[22, true], [20, false], [15, true], [6, true]], // recovering
   [[17, true], [13, false], [5, false]], // keeps slipping

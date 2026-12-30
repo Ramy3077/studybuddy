@@ -124,7 +124,7 @@ class LandField {
    What happened is lit by the sun, ending in evening light today. What is estimated is lit by the moon. */
 const SKIES = {
   dark: {
-    past: { top: [0.075, 0.085, 0.15], low: [0.40, 0.27, 0.25], sun: [2.05, 1.52, 1.00], amb: [0.29, 0.33, 0.46], deep: [0.022, 0.060, 0.095], shoal: [0.12, 0.36, 0.38], mist: [0.74, 0.60, 0.50] },
+    past: { top: [0.075, 0.085, 0.15], low: [0.36, 0.25, 0.235], sun: [2.05, 1.52, 1.00], amb: [0.29, 0.33, 0.46], deep: [0.022, 0.060, 0.095], shoal: [0.12, 0.36, 0.38], mist: [0.74, 0.60, 0.50] },
     est:  { top: [0.020, 0.030, 0.065], low: [0.115, 0.165, 0.265], sun: [0.95, 1.20, 1.70], amb: [0.15, 0.20, 0.33], deep: [0.014, 0.034, 0.068], shoal: [0.10, 0.25, 0.36], mist: [0.40, 0.50, 0.68] },
   },
   light: {
@@ -143,7 +143,7 @@ vec3 bend(vec3 p){ vec2 d = p.xz - uFocus.xz; p.y -= dot(d, d) / (2.0 * R); retu
 vec2 uvOf(vec2 xz){ return (xz - uBox.xy) / uBox.zw; }
 `;
 const FRAG = GLSL + `
-vec3 haze(vec3 c, vec3 p){ float d = length(p.xz - uFocus.xz); return mix(c, uLow, smoothstep(3.6, 11.5, d) * 0.96); }
+vec3 haze(vec3 c, vec3 p){ float d = length(p.xz - uFocus.xz); return mix(c, uLow, pow(smoothstep(4.0, 17.0, d), 1.5) * 0.94); }
 float was(float g, vec3 p){ // the other shoreline, dashed
   float f = fwidth(g) + 1e-5; return (1.0 - smoothstep(0.7 * f, 1.8 * f, abs(g))) * smoothstep(0.35, 0.5, abs(fract((p.x + p.z * 0.7) * 7.0) - 0.5) + 0.25);
 }
@@ -169,7 +169,7 @@ in vec2 aP; out vec2 vP; void main(){ vP = aP; gl_Position = vec4(aP, 0.99999, 1
   FRAG + `in vec2 vP; out vec4 o; uniform mat4 uInv; uniform float uHorizon;
 void main(){
   vec4 a = uInv * vec4(vP, 1.0, 1.0); vec3 r = normalize(a.xyz / a.w - uEye);
-  float e = max(0.0, r.y - uHorizon); vec3 c = mix(uLow, uTop, 1.0 - exp(-e * 7.0));
+  float e = max(0.0, r.y - uHorizon); vec3 c = mix(uLow, uTop, 1.0 - exp(-e * 11.0));
   vec3 s = normalize(vec3(uSun.x, uHorizon + 0.05, uSun.z)); float g = max(0.0, dot(r, s));
   c += uSunC * (0.10 * pow(g, 7.0) + 0.05 * pow(g, 40.0));
   vec2 q = r.xz / max(0.25, r.y + 1.1) * 60.0; vec2 id = floor(q); float h = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
@@ -256,7 +256,7 @@ function invert(m) {
   for (let i = 0; i < 4; i++) { let p = i; for (let r = i; r < 4; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r; [a[i], a[p]] = [a[p], a[i]]; const d = a[i][i]; a[i] = a[i].map((v) => v / d); for (let r = 0; r < 4; r++) if (r !== i) { const f = a[r][i]; a[r] = a[r].map((v, c) => v - f * a[i][c]); } }
   const o = new Float32Array(16); for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[c * 4 + r] = a[r][4 + c]; return o;
 }
-const BEND = 46, FOV = 0.60;
+const BEND = 62, FOV = 0.60;
 
 class LandView {
   /** onFrame runs after every drawn frame, so labels can follow. Throws when WebGL2 is missing. */
@@ -267,7 +267,7 @@ class LandView {
     this.time = 40; this.alive = 0; this.raf = 0; this.last = 0; this.scale = 1; this.slow = 0; this.frames = 0; this.visible = true;
     this.start();
     this.lost = (e) => { e.preventDefault(); this.gl = null; cancelAnimationFrame(this.raf); this.raf = 0; };
-    this.back = () => { this.start(); if (this.field) this.setField(this.field); this.wake(); };
+    this.back = () => { this.ground = this.sheet = null; this.start(); if (this.field) this.setField(this.field); this.wake(); };
     canvas.addEventListener('webglcontextlost', this.lost); canvas.addEventListener('webglcontextrestored', this.back);
   }
 
@@ -364,12 +364,12 @@ class LandView {
   }
   /** Closest distance from which every hill, with room for its shore and label, is inside the free part of the stage. */
   fit(asp, inset, tan) {
-    const key = [asp.toFixed(3), ...Object.values(inset).map((v) => v.toFixed(3))].join();
+    const key = [asp.toFixed(3), this.goal.pitch > 0.9, ...Object.values(inset).map((v) => v.toFixed(3))].join();
     if (this.fitKey === key && this.fitField === this.field) return this.fitted;
     const f = this.field, cx = f.x0 + f.w / 2, cz = f.z0 + f.d / 2, pts = f.nodes.flatMap((n) => [[n.x - 0.5, 0, -n.y], [n.x + 0.5, 0, -n.y], [n.x, 0, -n.y + 0.42], [n.x, 0.72, -n.y]]);
     let lo = 1.8, hi = 60;
     for (let i = 0; i < 22; i++) {
-      const mid = (lo + hi) / 2, m = this.aim(cx, cz, 0, 0.60, mid, asp, inset, tan);
+      const mid = (lo + hi) / 2, m = this.aim(cx, cz, 0, this.goal.pitch > 0.9 ? 0.98 : 0.60, mid, asp, inset, tan);
       const ok = pts.every(([x, y, z]) => { const Y = y - ((x - cx) ** 2 + (z - cz) ** 2) / (2 * BEND), w = m[3] * x + m[7] * Y + m[11] * z + m[15], X = (m[0] * x + m[4] * Y + m[8] * z + m[12]) / w, V = (m[1] * x + m[5] * Y + m[9] * z + m[13]) / w; return w > 0.3 && X > -1 + 2 * inset.left && X < 1 - 2 * inset.right && V > -1 + 2 * inset.bottom && V < 1 - 2 * inset.top; });
       if (ok) hi = mid; else lo = mid;
     }

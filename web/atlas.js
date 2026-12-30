@@ -108,6 +108,7 @@ function changeText() {
   const step = (m) => (say(m.was) === say(m.now) ? 'a little' : `from ${say(m.was)} to ${say(m.now)}`);
   if (up.length) out.push(`${names(up.map((m) => `${m.c.name} rose ${step(m)}`))}.`);
   if (fresh.length) out.push(`${names(fresh.map((m) => m.c.name))} came out of the mist, at ${names(fresh.map((m) => say(m.now)))}.`);
+  if ([...up, ...fresh].some((m) => !m.c.events.at(-1)[1])) out.push('A miss followed by reading the explanation counts as relearning. It fades fast, so come back to it.');
   if (down.length) out.push(`${names(down.map((m) => `${m.c.name} came down ${step(m)}`))}. That is the map becoming more accurate, not you knowing less.`);
   if (!out.length && did.length) out.push('Your new answers left the land about where it was.');
   if (worn.length && !did.length) out.push(`${cap(dayWord(at))} is when you were last here. Since then the sea has taken a little of ${worn.length > 3 ? `${worn.length} topics` : names(worn.map((m) => m.c.name))}.`);
@@ -158,6 +159,7 @@ function setMode(m, quiet) {
   $('land').classList.toggle('as-list', list); $('land-list').hidden = !list;
   document.querySelectorAll('.land-views [data-mode]').forEach((b) => { const on = b.dataset.mode === m; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); if (b.dataset.mode === 'land') b.disabled = atlas.glFailed; });
   if (atlas.glFailed && !document.querySelector('.land-nogl')) $('land-list').before(el('p', { class: 'muted small land-nogl', text: 'This browser cannot draw the landscape, so here is the same information as a list.' }));
+  if (list && !quiet) paintList(atlas.data.concepts.map(shown));
   if (!list && atlas.view) { frameStage(); atlas.view.wake(4); }
 }
 
@@ -184,7 +186,8 @@ function refresh() {
   $('land-kind').textContent = kind; $('land-kind').className = `land-kind ${future ? 'est' : ''}`;
   $('land-date').textContent = Math.abs(t - d.now) < 60000 ? 'Today' : Math.abs(t - d.end) < 60000 && dated() ? 'Exam day' : dateOf(t, true);
   $('land-sum').textContent = summary(vals, future);
-  paintTime(); paintLabels(vals); paintList(vals, future);
+  paintTime(); paintLabels(vals);
+  if (!$('land-list').hidden) paintList(vals); // rebuilt only when it can be seen
 }
 function summary(vals, future) {
   const d = atlas.data, n = vals.length, dry = vals.filter((e) => e && e.mean >= LAND.SEA).length, some = vals.filter(Boolean).length;
@@ -193,13 +196,14 @@ function summary(vals, future) {
   if (atlas.t < d.now - 60000) {
     const given = d.concepts.reduce((s, c) => s + c.events.filter(([t]) => t <= atlas.t).length, 0);
     if (!given) return 'Before your first answer. Nothing charted yet.';
-    return `By then you had given ${plural(given, 'answer')} on ${plural(some, 'topic')}. ${dry} of ${some} stood above water.`;
+    return `By then you had given ${plural(given, 'answer')} on ${plural(some, 'topic')}. ${dry === some ? (some === 1 ? 'It' : 'All of them') : `${dry} of ${some}`} stood above water.`;
   }
   const nowDry = d.concepts.filter((c) => c.recall_now && c.recall_now.mean >= LAND.SEA), lost = nowDry.filter((c) => { const v = vals[d.concepts.indexOf(c)]; return v && v.mean < LAND.SEA; });
   if (future && atlas.plan) return `With fifteen minutes today, ${dry} of ${n} topics stand above water ${dated() ? 'by' : 'on'} this date. The dashed line is the shore without them.`;
   if (future) return `If you did nothing more, ${lost.length ? `${names(lost.length > 3 ? [`${lost.length} topics`] : lost.map((c) => c.name))} would slip under. Not gone: relearning is quicker than learning.` : 'the shores would draw in, but everything above water now would still be there.'}`;
   const end = d.concepts.filter((c) => { const e = estimateAt(c, d.end); return c.recall_now && c.recall_now.mean >= LAND.SEA && e.mean < LAND.SEA; }).length;
-  return `${dry} of ${n} topics stand above water. ${end ? `${end} would slip under by ${dated() ? 'exam day' : 'then, two weeks from now,'} if left alone.`.replace('by then, two weeks from now,', 'within two weeks') : `Left alone, they would all still be there ${dated() ? 'on exam day' : 'in two weeks'}.`}`;
+  if (d.end <= d.now) return `${dry} of ${plural(n, 'topic')} above water, and the exam is today. Trust what is standing.`;
+  return `${dry} of ${plural(n, 'topic')} above water. ${end ? `${end} would slip under by ${dated() ? 'exam day' : 'then, two weeks from now,'} if left alone.`.replace('by then, two weeks from now,', 'within two weeks') : !dry ? 'They come back faster than they were first learned.' : `Left alone, ${dry === 1 ? 'it' : 'they'} would still be there ${dated() ? 'on exam day' : 'in two weeks'}.`}`;
 }
 /** Per frame: ease what is drawn towards what is true. Returns whether anything is still moving. */
 function settle(dt) {
@@ -232,11 +236,13 @@ function buildLabels() {
 function paintLabels(vals) {
   const items = atlas.data.session.items;
   atlas.labels.forEach((l, i) => {
-    const e = vals[i], lv = levelOf(e), rank = items.findIndex((p) => p.concept_id === l.c.id);
+    const e = vals[i], lv = levelOf(e), rank = atlas.t < atlas.data.now - 60000 ? -1 : items.findIndex((p) => p.concept_id === l.c.id); // the plan is for today: no numbers in the past
     l.level = lv; l.rank = rank;
+    const text = e ? say(e.mean) : 'no answers yet', look = `${lv}|${rank}|${atlas.picked === l.c.id}|${text}`;
+    if (l.look === look) return; // most frames of a playback change nothing here, and measuring text is slow
+    l.look = look;
     l.node.className = `peak ${lv}${rank >= 0 ? ' in-plan' : ''}${atlas.picked === l.c.id ? ' picked' : ''}`;
     l.node.querySelector('.peak-dot').textContent = rank >= 0 ? String(rank + 1) : '';
-    const text = e ? say(e.mean) : 'no answers yet';
     l.node.querySelector('i').textContent = text;
     l.node.setAttribute('aria-label', `${l.c.name}: ${text}, ${LEVELS[lv].toLowerCase()}${rank >= 0 ? `, number ${rank + 1} in your fifteen minutes` : ''}`);
     l.w = 0;
@@ -287,6 +293,7 @@ function frameStage() {
   if (c) { v.inset.top = Math.min(v.inset.top, narrow ? 0.2 : 0.15); }
   v.goal.fx = c ? (c.x - (f.x0 + f.w / 2)) * 0.9 : 0; v.goal.fz = c ? (-c.y - (f.z0 + f.d / 2)) * 0.9 : 0;
   v.goal.zoom = atlas.zoom * (c ? 1.35 : 1);
+  if (narrow && f.nodes.length > 14) v.goal.pitch = Math.max(v.goal.pitch, 0.98); // a big module on a tall screen: look down on it, more like a map
 }
 function wireStage(cv) {
   const pts = new Map(); let moved = 0, pinch = 0;
@@ -357,16 +364,18 @@ function run(from, to, seconds) {
   const same = atlas.play && atlas.play.from === from; stopPlay(); if (same) return; // second press stops
   if (calm.matches) { goToTime(from < atlas.data.now ? from : to); return; }
   const s = timeScale(), a = s.to(from), b = s.to(to), p = { from, raf: 0 }; let t0 = null;
+  $('land-sum').setAttribute('aria-live', 'off'); // a screen reader hears where it ends, not every step
   atlas.play = p; atlas.rate = 12; if (atlas.view) atlas.view.wake(seconds + 3);
   const btn = $(from < atlas.data.now ? 'land-replay' : 'land-forward'); p.btn = btn; p.text = btn.textContent; btn.textContent = 'Stop';
   const step = (now) => {
     t0 = t0 ?? now; const k = Math.min(1, (now - t0) / (seconds * 1000)), at = a + (b - a) * k;
+    if (k >= 1) stopPlay();
     goToTime(k >= 1 ? to : s.from(at));
-    if (k < 1) p.raf = requestAnimationFrame(step); else stopPlay();
+    if (k < 1) p.raf = requestAnimationFrame(step);
   };
   p.raf = requestAnimationFrame(step);
 }
-function stopPlay() { const p = atlas.play; if (!p) return; atlas.play = null; cancelAnimationFrame(p.raf); if (p.btn) p.btn.textContent = p.text; }
+function stopPlay() { const p = atlas.play; if (!p) return; atlas.play = null; cancelAnimationFrame(p.raf); const sum = $('land-sum'); if (sum) sum.setAttribute('aria-live', 'polite'); if (p.btn) p.btn.textContent = p.text; }
 
 /* ============================ FIFTEEN MINUTES ============================ */
 function sessionCard() {
@@ -412,7 +421,7 @@ function keyCard() {
 }
 
 /* ============================ LIST ============================ */
-function paintList(vals, future) {
+function paintList(vals) {
   const d = atlas.data, list = $('land-list'); if (!list) return;
   const open = document.activeElement && list.contains(document.activeElement) ? [document.activeElement.closest('li').dataset.id, document.activeElement.className] : null;
   const rows = d.concepts.map((c, i) => ({ c, e: vals[i], end: estimateAt(c, d.end) })).sort((a, b) => (a.end ? a.end.mean : 2) - (b.end ? b.end.mean : 2) || a.c.name.localeCompare(b.c.name));

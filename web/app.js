@@ -261,7 +261,7 @@ async function ensureEnrolled() {
   return (enrollments || []).some((e) => e.slug === state.module);
 }
 async function enterQuiz() {
-  if (state.session && (state.current || state.session.done)) return; // keep current state
+  if (state.session && (state.current || state.session.done || state.session.loading)) return; // keep the set in hand, or the one on its way
   quizShow('skeleton');
   try {
     if (!(await ensureEnrolled())) { quizShow('enroll'); return; }
@@ -279,8 +279,8 @@ function startSession({ concepts = [], size = SET_SIZE, each = false, from = '' 
 }
 async function loadQuestion() {
   quizShow('skeleton');
+  const s = state.session; s.loading = true;
   try {
-    const s = state.session;
     if (s.queue && !s.queue.length) { showSummary(); return; }
     const want = s.queue ? [s.queue.shift()] : s.concepts;
     const qs = new URLSearchParams({ limit: '1', module: state.module, concepts: want.join(','), exclude: s.seen.slice(-50).join(',') });
@@ -296,6 +296,7 @@ async function loadQuestion() {
     state.answered = false;
     renderQuestion(state.current);
   } catch (e) { toast(e.message); quizShow('empty'); $('quiz-empty').querySelector('.muted').textContent = e.message; }
+  finally { s.loading = false; }
 }
 function renderQuestion(item) {
   const q = item.question;
