@@ -7,13 +7,14 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { adminPool, withUser } from '../db/pool.js';
 import { hashPassword, verifyPassword } from '../auth/password.js';
-import { signJwt } from '../auth/jwt.js';
+import { createSession, listSessions, revokeOtherSessions, revokeSession } from '../auth/sessions.js';
 import { requireAuth, type AuthVars } from '../auth/middleware.js';
 import { rateLimit } from './ratelimit.js';
 import { selectQuestions } from '../quiz/select.js';
 import { gradeAndRecord } from '../quiz/grade.js';
 import { buildWhyContext, streamWhy } from '../quiz/why.js';
-import { enrollUser, seedGuestProgress, GUEST_EMAIL_DOMAIN } from '../demo/seed.js';
+import { enrollUser, seedGuestProgress } from '../demo/seed.js';
+import { GUEST_EMAIL_DOMAIN, GUEST_MAX_AGE_DAYS } from '../maintenance.js';
 
 type Env = { Variables: AuthVars };
 
@@ -96,7 +97,7 @@ export function createApp() {
         [email, password_hash, display_name],
       );
       const id = rows[0]!.id;
-      const token = signJwt({ sub: id, email: email.toLowerCase() });
+      const token = await createSession({ id, email: email.toLowerCase() }, c.req.header('user-agent'));
       return c.json({ token, user: { id, email: email.toLowerCase(), display_name } });
     } catch (e: any) {
       if (e?.code === '23505') return c.json({ error: 'email already registered' }, 409);
@@ -124,7 +125,7 @@ export function createApp() {
     // Always run a verify to keep timing uniform whether or not the user exists.
     const ok = user ? await verifyPassword(password, user.password_hash) : await verifyPassword(password, 'scrypt$00$00');
     if (!user || !ok) return c.json({ error: 'invalid credentials' }, 401);
-    const token = signJwt({ sub: user.id, email: email.toLowerCase() });
+    const token = await createSession({ id: user.id, email: email.toLowerCase() }, c.req.header('user-agent'));
     return c.json({ token, user: { id: user.id, email: email.toLowerCase(), display_name: user.display_name } });
   });
 
@@ -140,7 +141,7 @@ export function createApp() {
 
   // One-click guest: a fresh, enrolled, throwaway account so visitors do not
   // share progress or rate-limit buckets. Rate-limited per IP and globally;
-  // guests older than a few days are deleted by the boot seed.
+  // guests older than a few days are deleted by the hourly cleanup.
   app.post('/api/auth/guest', async (c) => {
     if (!config.demoGuests) return c.json({ error: 'guest access is disabled' }, 404);
     const rl = rateLimit(`guest:ip:${clientIp(c)}`, config.authRateLimitPerMin);
@@ -163,18 +164,52 @@ export function createApp() {
     } catch (e) {
       console.error('guest progress seed failed:', e); // an empty desk beats no guest login
     }
-    const token = signJwt({ sub: id, email });
+    const token = await createSession({ id, email }, c.req.header('user-agent'), GUEST_MAX_AGE_DAYS * 86_400);
     return c.json({ token, user: { id, email, display_name } });
   });
 
   // ---- authenticated routes ----------------------------------------------
   const api = app.basePath('/api');
+  api.use('/auth/logout', requireAuth);
+  api.use('/sessions', requireAuth);
+  api.use('/sessions/*', requireAuth);
   api.use('/me', requireAuth);
   api.use('/enroll', requireAuth);
   api.use('/enrollments', requireAuth);
   api.use('/quiz/*', requireAuth);
   api.use('/leaderboard', requireAuth);
   api.use('/stats', requireAuth);
+
+  // ---- sessions: list and revoke ------------------------------------------
+  api.post('/auth/logout', async (c) => {
+    await revokeSession(c.get('userId'), c.get('sessionId'));
+    return c.json({ ok: true });
+  });
+
+  // The demo account's password is printed on the login page, so its "other
+  // sessions" are other visitors. They may not see or end each other's.
+  const sharedAccount = (email: string) => !!config.demoEmail && email === config.demoEmail;
+
+  api.get('/sessions', async (c) => {
+    const current = c.get('sessionId');
+    const shared = sharedAccount(c.get('email'));
+    const rows = (await listSessions(c.get('userId'))).filter((s) => !shared || s.id === current);
+    return c.json({ shared, sessions: rows.map((s) => ({ ...s, current: s.id === current })) });
+  });
+
+  api.delete('/sessions/:id', async (c) => {
+    if (sharedAccount(c.get('email'))) return c.json({ error: 'not available on the shared demo account' }, 403);
+    const id = c.req.param('id');
+    if (!z.string().uuid().safeParse(id).success) return c.json({ error: 'invalid session id' }, 400);
+    const ok = await revokeSession(c.get('userId'), id);
+    return ok ? c.json({ ok: true }) : c.json({ error: 'no such session' }, 404);
+  });
+
+  // Sign out every other device, keeping this one.
+  api.delete('/sessions', async (c) => {
+    if (sharedAccount(c.get('email'))) return c.json({ error: 'not available on the shared demo account' }, 403);
+    return c.json({ revoked: await revokeOtherSessions(c.get('userId'), c.get('sessionId')) });
+  });
 
   api.get('/me', async (c) => {
     const userId = c.get('userId');

@@ -10,6 +10,7 @@ function b64url(buf: Buffer | string): string {
 export interface JwtPayload {
   sub: string; // user id
   email: string;
+  jti: string; // auth_sessions row; the token is only valid while it exists
   iat: number;
   exp: number;
 }
@@ -38,6 +39,8 @@ export function verifyJwt(token: string): JwtPayload | null {
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as JwtPayload;
     if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) return null;
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
+    // Tokens from before revocable sessions have no jti and cannot be revoked: refuse them.
+    if (typeof payload.jti !== 'string' || !payload.jti) return null;
     return payload;
   } catch {
     return null;

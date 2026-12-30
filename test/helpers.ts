@@ -1,5 +1,5 @@
 import { adminPool } from '../src/db/pool.js';
-import { signJwt } from '../src/auth/jwt.js';
+import { createSession } from '../src/auth/sessions.js';
 import { config } from '../src/config.js';
 
 let counter = 0;
@@ -26,7 +26,7 @@ export async function createUser(displayName = 'Test User'): Promise<TestUser> {
     [email, displayName],
   );
   const id = rows[0]!.id;
-  return { id, email, token: signJwt({ sub: id, email }) };
+  return { id, email, token: await createSession({ id, email }) };
 }
 
 export async function enroll(userId: string): Promise<void> {
