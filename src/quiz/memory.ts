@@ -48,7 +48,8 @@ interface Particle {
 
 export interface Memory {
   particles: Particle[];
-  last: number | null;
+  /** When it was last studied; with no answers, assumed to be two weeks before the fit. */
+  last: number;
   n: number;
   /** Sum of the probabilities given to a correct answer before each answer was seen. */
   expectedCorrect: number;
@@ -76,12 +77,12 @@ const clampS = (s: number) => Math.min(MAX_S, Math.max(MIN_S, s));
 const retention = (days: number, s: number) => 2 ** (-Math.max(0, days) / s);
 const grow = (s: number, g: number, p: number) => clampS(s * (1 + g * (1 - p)));
 
-/** Work through a concept's answers, oldest first. */
-export function fitMemory(reviews: Review[]): Memory {
-  const m: Memory = { particles: prior(), last: null, n: 0, expectedCorrect: 0, actualCorrect: 0 };
+/** Work through a concept's answers, oldest first. `now` only matters when there are none. */
+export function fitMemory(reviews: Review[], now: number): Memory {
+  const m: Memory = { particles: prior(), last: now - UNSEEN_GAP_DAYS * DAY_MS, n: 0, expectedCorrect: 0, actualCorrect: 0 };
   for (const r of [...reviews].sort((a, b) => a.at - b.at)) {
-    const first = m.last === null;
-    const gap = first ? UNSEEN_GAP_DAYS : (r.at - m.last!) / DAY_MS;
+    const first = m.n === 0;
+    const gap = first ? UNSEEN_GAP_DAYS : (r.at - m.last) / DAY_MS;
     let predicted = 0;
     const next = m.particles.map(({ w, s, g, c }) => {
       const kept = retention(gap, s);
@@ -110,7 +111,7 @@ function summarise(pairs: { w: number; p: number }[]): Estimate {
   return { mean: pairs.reduce((a, x) => a + x.w * x.p, 0), low: quantile(0.1), high: quantile(0.9) };
 }
 
-const daysSince = (m: Memory, at: number) => (m.last === null ? UNSEEN_GAP_DAYS : (at - m.last) / DAY_MS);
+const daysSince = (m: Memory, at: number) => (at - m.last) / DAY_MS;
 
 /** Estimated recall at time `at` if the student does nothing more until then. */
 export function recallAt(m: Memory, at: number): Estimate {
@@ -126,7 +127,7 @@ export function recallIfRevised(m: Memory, now: number, at: number): number {
   return m.particles.reduce((sum, { w, s, g, c }) => {
     const kept = retention(daysSince(m, now), s);
     const p = c * kept;
-    const right = m.last === null ? s : grow(s, g, kept);
+    const right = m.n === 0 ? s : grow(s, g, kept);
     // Missing a question reveals forgetting, it does not cause it, so reading the
     // explanation can never leave someone worse off than not revising.
     const wrong = Math.max(retention(days, clampS(s * LAPSE)), retention(daysSince(m, at), s));

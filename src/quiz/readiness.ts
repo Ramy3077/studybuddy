@@ -120,7 +120,7 @@ export function planReadiness(
   let answers = 0;
   const due: (TodayItem & { gain: number })[] = [];
   const out = concepts.map((c): ConceptReadiness => {
-    const m = fitMemory(c.reviews);
+    const m = fitMemory(c.reviews, now);
     expected += m.expectedCorrect;
     actual += m.actualCorrect;
     answers += m.n;

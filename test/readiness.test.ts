@@ -8,13 +8,13 @@ const TODAY = '2027-01-10';
 /** Reviews from [correct, days ago] pairs. */
 const hist = (...xs: [boolean, number][]): Review[] => xs.map(([correct, d]) => ({ at: NOW - d * DAY, correct, guess: 0.25 }));
 const width = (r: Review[], days: number) => {
-  const e = recallAt(fitMemory(r), NOW + days * DAY);
+  const e = recallAt(fitMemory(r, NOW), NOW + days * DAY);
   return e.high - e.low;
 };
 
 describe('memory model', () => {
   it('recall falls with time and stays inside its own interval', () => {
-    const m = fitMemory(hist([true, 9], [true, 6], [false, 4], [true, 2]));
+    const m = fitMemory(hist([true, 9], [true, 6], [false, 4], [true, 2]), NOW);
     let prev = 1;
     for (const d of [0, 1, 7, 30, 120]) {
       const e = recallAt(m, NOW + d * DAY);
@@ -27,33 +27,33 @@ describe('memory model', () => {
 
   it('spaced correct answers predict better exam-day recall than the same number crammed', () => {
     const at = NOW + 14 * DAY;
-    const spaced = recallAt(fitMemory(hist([true, 21], [true, 14], [true, 7], [true, 0])), at).mean;
-    const crammed = recallAt(fitMemory(hist([true, 0.03], [true, 0.02], [true, 0.01], [true, 0])), at).mean;
+    const spaced = recallAt(fitMemory(hist([true, 21], [true, 14], [true, 7], [true, 0]), NOW), at).mean;
+    const crammed = recallAt(fitMemory(hist([true, 0.03], [true, 0.02], [true, 0.01], [true, 0]), NOW), at).mean;
     expect(spaced).toBeGreaterThan(crammed + 0.1);
   });
 
   it('a wrong last answer predicts worse recall than a right one', () => {
     const at = NOW + 7 * DAY;
-    expect(recallAt(fitMemory(hist([true, 5], [false, 1])), at).mean).toBeLessThan(recallAt(fitMemory(hist([true, 5], [true, 1])), at).mean - 0.2);
+    expect(recallAt(fitMemory(hist([true, 5], [false, 1]), NOW), at).mean).toBeLessThan(recallAt(fitMemory(hist([true, 5], [true, 1]), NOW), at).mean - 0.2);
   });
 
   it('one answer, even just now, is never shown as certainty; more answers narrow the range', () => {
-    const one = recallAt(fitMemory(hist([true, 0])), NOW);
+    const one = recallAt(fitMemory(hist([true, 0]), NOW), NOW);
     expect(one.mean).toBeLessThan(0.9);
     expect(one.high - one.low).toBeGreaterThan(0.4);
     expect(width(hist([true, 40], [true, 33], [true, 25], [true, 15], [true, 7], [true, 0]), 7)).toBeLessThan(width(hist([true, 0]), 7) - 0.15);
   });
 
   it('a right free-text answer counts for more than a right multiple-choice answer', () => {
-    const mcq = fitMemory([{ at: NOW, correct: true, guess: 0.25 }]);
-    const free = fitMemory([{ at: NOW, correct: true, guess: 0 }]);
+    const mcq = fitMemory([{ at: NOW, correct: true, guess: 0.25 }], NOW);
+    const free = fitMemory([{ at: NOW, correct: true, guess: 0 }], NOW);
     expect(recallAt(free, NOW + 7 * DAY).mean).toBeGreaterThan(recallAt(mcq, NOW + 7 * DAY).mean);
   });
 
   it('revising never lowers the forecast', () => {
     for (const h of [[], hist([true, 3]), hist([true, 20], [false, 10]), hist([true, 30], [true, 20], [true, 9])]) {
       for (const d of [0, 1, 14, 60]) {
-        const m = fitMemory(h);
+        const m = fitMemory(h, NOW);
         expect(recallIfRevised(m, NOW, NOW + d * DAY)).toBeGreaterThanOrEqual(recallAt(m, NOW + d * DAY).mean - 0.01);
       }
     }
@@ -87,7 +87,7 @@ describe('memory model', () => {
         reviews.push({ at, correct, guess: 0.25 });
         last = at;
       }
-      const e = recallAt(fitMemory(reviews), last + 10 * DAY);
+      const e = recallAt(fitMemory(reviews, NOW), last + 10 * DAY);
       const truth = c * 2 ** (-10 / s);
       if (truth >= e.low - 1e-9 && truth <= e.high + 1e-9) inside++;
     }
