@@ -292,3 +292,21 @@ describe('landscape routes', () => {
     expect(after.places.get(ids[0]!)).toEqual(p!.places.get(ids[0]!));
   });
 });
+  it('also shuts a topic that is not on the paper but shares the passage behind one of its questions', async () => {
+    const exam = (await adminPool.query(`INSERT INTO mock_exams (user_id, module_id, deadline) VALUES ($1,$2, now() + interval '20 minutes') RETURNING id`, [bob.id, mid])).rows[0].id;
+    const examine = (type: string, position: number) =>
+      adminPool.query('INSERT INTO mock_exam_items (exam_id, user_id, position, question_id) SELECT $1, $2, $3, id FROM questions WHERE concept_id = $4 AND type = $5', [exam, bob.id, position, ids[0], type]);
+    const costs = async () => Object.fromEntries((await land(bob)).session.items.map((i: any) => [i.concept_id, i.minutes]));
+    expect((await costs())[ids[0]!]).toBe(4.5); // Bob has had the quick question, so the written one is next
+    await examine('free_form', 1);
+    const status = async (i: number) => (await http(bob, `/api/landscape/passages?module=${slug}&concept=${ids[i]}`)).status;
+    expect(await status(1)).toBe(409); // Centroids: same passage as Clustering, which is being examined
+    expect(await status(2)).toBe(200); // Trees: nothing in common
+
+    // The plan is made of questions the quiz will really ask. The written one is on the paper, so the quick one is next.
+    expect((await costs())[ids[0]!]).toBe(3);
+    await examine('mcq', 2);
+    expect(await costs()).not.toHaveProperty(ids[0]!); // nothing left to ask, so it is not promised
+    await adminPool.query('DELETE FROM mock_exams WHERE id = $1', [exam]);
+  });
+

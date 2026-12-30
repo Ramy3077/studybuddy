@@ -64,8 +64,13 @@ export function examRoutes(api: Hono<Env, any, any>, moduleIdForSlug: ModuleReso
     const moduleId = await enrolledModule(c, c.req.query('module'));
     return withUser(c.get('userId'), async (db) => {
       const sitting = await questionsUnderExam(db);
-      const { rowCount } = await db.query('SELECT 1 FROM questions WHERE concept_id = $1 AND id = ANY($2::uuid[])', [conceptId, sitting]);
-      if (rowCount) return c.json({ error: 'This topic is on the mock exam you have open. Hand that in first.' }, 409);
+      // Two topics can rest on the same passage, so a topic is also shut when its notes are behind a question on the paper.
+      const { rowCount } = await db.query(
+        `SELECT 1 FROM questions q WHERE q.id = ANY($2::uuid[]) AND (q.concept_id = $1
+            OR q.source_chunk_ids && (SELECT c.source_chunk_ids FROM concepts c WHERE c.id = $1)) LIMIT 1`,
+        [conceptId, sitting],
+      );
+      if (rowCount) return c.json({ error: 'This topic is part of the mock exam you have open. Hand that in first.' }, 409);
       const found = await conceptPassages(db, moduleId, conceptId);
       return found ? c.json(found) : c.json({ error: 'no such concept' }, 404);
     });

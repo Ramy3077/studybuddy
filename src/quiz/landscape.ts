@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { withAdmin } from '../db/pool.js';
 import { sourcesVersion } from '../lexical.js';
 import { fitMemory, recallAt, recallIfRevised, type Memory, type Review } from './memory.js';
+import { questionsUnderExam } from './mock.js';
 import { loadHistory, planReadiness, REST_MS, type ConceptReadiness, type Readiness } from './readiness.js';
 import { linksBetween, placeAll, relate, type Link, type Material, type Place, type Relations } from './relate.js';
 
@@ -241,14 +242,15 @@ export async function getLandscape(db: Queryable, moduleId: string, today: strin
   const plan = planReadiness(h.concepts, h.exam_date, today, now);
   const dated = plan.status === 'upcoming' || plan.status === 'today';
   const end = now + (dated ? plan.days_left! : OPEN_HORIZON_DAYS) * DAY_MS;
-  // The question the quiz would serve next decides how long a topic takes.
+  // The question the quiz would serve next decides how long a topic takes. It never serves one from an open mock
+  // exam, so a topic with nothing else to ask is left out of the plan.
   const next = await db.query<{ concept_id: string; type: 'mcq' | 'free_form' }>(
     `SELECT DISTINCT ON (q.concept_id) q.concept_id, q.type
        FROM questions q JOIN concepts c ON c.id = q.concept_id
        LEFT JOIN LATERAL (SELECT count(*) AS n, max(a.created_at) AS last_at FROM attempts a WHERE a.question_id = q.id) qa ON true
-      WHERE c.module_id = $1
+      WHERE c.module_id = $1 AND q.id <> ALL($2::uuid[])
       ORDER BY q.concept_id, COALESCE(qa.n, 0), qa.last_at NULLS FIRST, q.created_at`,
-    [moduleId],
+    [moduleId, await questionsUnderExam(db, now)],
   );
   const nextType = new Map(next.rows.map((r) => [r.concept_id, r.type]));
   const byId = new Map(plan.concepts.map((c) => [c.id, c]));
@@ -271,7 +273,7 @@ export async function getLandscape(db: Queryable, moduleId: string, today: strin
         events: [...c.reviews].sort((a, b) => a.at - b.at).map((r): [number, 0 | 1] => [r.at, r.correct ? 1 : 0]),
       })),
     links: geo.links,
-    session: planSession(h.concepts.map((c) => ({ ...c, next_type: nextType.get(c.id) ?? 'mcq' })), now, end),
+    session: planSession(h.concepts.flatMap((c) => (nextType.has(c.id) ? [{ ...c, next_type: nextType.get(c.id)! }] : [])), now, end),
   };
 }
 
