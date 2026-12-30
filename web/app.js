@@ -68,7 +68,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   const body = await res.json().catch(() => null);
   if (res.status === 401 && state.token) { clearSession(); throw new Error('Session expired. Please sign in again.'); }
-  if (!res.ok) throw new Error((body && body.error) || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error((body && body.error) || `Request failed (${res.status})`), { status: res.status });
   return body;
 }
 

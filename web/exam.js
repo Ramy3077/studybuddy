@@ -4,7 +4,7 @@
 
 const OUTLOOK = { likely: 'Likely', unsure: 'Unsure', unlikely: 'Unlikely', unknown: 'No data yet' };
 const PAPER_SIZES = [[6, 'Short'], [12, 'Standard'], [20, 'Long']];
-const paper = { data: null, at: 0, endsAt: 0, timer: null, saves: new Map(), saving: null, submitting: false, warned: false };
+const paper = { data: null, at: 0, left: 0, perfAt: 0, wallAt: 0, syncing: false, timer: null, saves: new Map(), saving: null, submitting: false, warned: false };
 
 /* ---- dates and numbers ---- */
 function localToday() {
@@ -90,6 +90,7 @@ function todayCard(r) {
   const card = el('div', { class: 'card' }, el('p', { class: 'eyebrow', text: 'Revise today' }));
   if (!r.today.length) {
     const n = r.next_due_in_days;
+    if (r.status === 'today') { card.append(el('h3', { class: 'card-title', text: 'Nothing more for today' }), el('p', { class: 'muted', text: 'You have been over what was due. Trust what you know.' })); return card; }
     card.append(el('h3', { class: 'card-title', text: 'Nothing is due today' }),
       el('p', { class: 'muted', text: n == null ? 'Everything should hold until the exam.' : `Leaving a gap helps it stick. Next topic due ${n === 1 ? 'tomorrow' : `in ${n} days`}.` }));
     return card;
@@ -134,7 +135,7 @@ function outlookRow(c, e, r) {
   const t = e && rangeText(e);
   const evidence = c.evidence === 'none' ? 'No answers yet'
     : `${c.correct} of ${plural(c.answers, 'answer')} right${c.evidence === 'thin' ? ' · rough guess, little data' : ''}`;
-  const due = c.due_in_days === 0 ? 'due today' : c.due_in_days === 1 ? 'due tomorrow' : c.due_in_days ? `due in ${c.due_in_days} days` : r.status === 'none' || r.status === 'past' ? '' : 'should hold until the exam';
+  const due = r.status === 'today' && c.due_in_days ? 'just revised' : c.due_in_days === 0 ? 'due today' : c.due_in_days === 1 ? 'due tomorrow' : c.due_in_days ? `due in ${c.due_in_days} days` : r.status === 'none' || r.status === 'past' ? '' : 'should hold until the exam';
   const track = el('div', { class: 'range', 'aria-hidden': 'true' });
   if (e) track.append(
     el('span', { class: 'band', style: `left:${e.low * 100}%;width:${Math.max(1.5, (e.high - e.low) * 100)}%` }),
@@ -188,12 +189,37 @@ async function openPaper(get) {
     const p = await get();
     paper.data = p; paper.at = 0; paper.saves.clear(); paper.submitting = false; paper.warned = false;
     if (p.state === 'submitted') { showDebrief(p); return; }
-    paper.endsAt = Date.now() + p.remaining_ms;
+    setClock(p.remaining_ms);
     showPaper();
     if (p.state === 'time_up') handIn();
   } catch (e) { toast(e.message); }
 }
 function stopTimer() { clearInterval(paper.timer); paper.timer = null; }
+
+/* The server's clock decides. Count down on the monotonic clock, which ignores
+   changes to the device's time, and ask the server again when the two disagree:
+   the time was changed, or the device slept and the monotonic clock stopped. */
+function setClock(ms) { paper.left = ms; paper.perfAt = performance.now(); paper.wallAt = Date.now(); }
+function timeLeft() { return paper.left - (performance.now() - paper.perfAt); }
+function clocksDisagree() { return Math.abs((Date.now() - paper.wallAt) - (performance.now() - paper.perfAt)) > 2000; }
+async function syncClock() {
+  if (paper.syncing || !paper.data) return;
+  paper.syncing = true;
+  const id = paper.data.id;
+  try {
+    const p = await api(`/api/mock/${id}`);
+    if (!paper.data || paper.data.id !== id || paper.submitting) return;
+    if (p.state === 'submitted') { closedElsewhere(); return; }
+    setClock(p.remaining_ms);
+  } catch (e) { if (e.status === 404 && paper.data && paper.data.id === id) closedElsewhere(); /* otherwise offline: the next tick asks again */ } finally { paper.syncing = false; }
+}
+/** Handed in or discarded from another tab or device: show what the server has. */
+async function closedElsewhere() {
+  const id = paper.data.id;
+  stopTimer(); clearTimeout(saveTimer); paper.saves.clear(); paper.data = null;
+  if ($('screen-exam').hidden) return;
+  try { const p = await api(`/api/mock/${id}`); toast('This paper was already handed in.'); await openPaper(() => p); } catch { toast('This paper is no longer open.'); loadExam(); }
+}
 
 function showPaper() {
   $('exam-head').hidden = true;
@@ -219,7 +245,8 @@ function showPaper() {
   stopTimer(); tick(); paper.timer = setInterval(tick, 250);
 }
 function tick() {
-  const left = paper.endsAt - Date.now();
+  if (clocksDisagree()) syncClock();
+  const left = timeLeft();
   const c = $('paper-clock');
   if (c) { c.textContent = clock(left); c.classList.toggle('low', left < 60_000); }
   if (left < 60_000 && !paper.warned && $('paper-announce')) { paper.warned = true; $('paper-announce').textContent = 'One minute left.'; }
@@ -289,8 +316,12 @@ function flushSaves() {
     }
     if ($('save-state')) $('save-state').textContent = paper.saves.size ? 'Saving…' : 'Saved';
   })().catch((e) => {
-    if ($('save-state')) $('save-state').textContent = 'Not saved yet. Trying again…';
     clearTimeout(saveTimer);
+    if (e.status === 409 || e.status === 404) { // time is up, or the paper is closed: retrying can not help
+      if (!paper.submitting && paper.data && paper.data.id === id) syncClock();
+      throw e;
+    }
+    if ($('save-state')) $('save-state').textContent = 'Not saved yet. Trying again…';
     saveTimer = setTimeout(() => { if (paper.data && !paper.submitting && paper.data.state !== 'submitted') flushSaves().catch(() => {}); }, 3000);
     throw e;
   }).finally(() => { paper.saving = null; });
@@ -314,20 +345,21 @@ async function handIn() {
   if ($('save-state')) $('save-state').textContent = 'Handing in and marking…';
   try {
     clearTimeout(saveTimer);
-    const timeUp = paper.endsAt <= Date.now();
+    const timeUp = timeLeft() <= 0;
     // Before the bell, never hand in a paper with an answer the server does not have.
-    try { await flushSaves(); } catch (e) { if (!timeUp) throw e; }
+    try { await flushSaves(); } catch (e) { if (!timeUp && e.status !== 409) throw e; }
     const d = await api(`/api/mock/${id}/submit`, { method: 'POST', body: '{}' });
     stopTimer(); paper.data = d;
     if (!$('screen-exam').hidden) showDebrief(d);
     else toast('Your mock exam has been marked. See the Exam page.', 'ok');
   } catch (e) {
     paper.submitting = false;
+    if (e.status === 404 && paper.data) { closedElsewhere(); return; }
     toast(`Could not hand in: ${e.message}`);
     if (!state.token || !paper.data) return;
     if (!$('screen-exam').hidden) {
       showPaper(); stopTimer();
-      if (paper.endsAt > Date.now()) paper.timer = setInterval(tick, 250);
+      if (timeLeft() > 0) paper.timer = setInterval(tick, 250);
       askHandIn();
     }
   }
