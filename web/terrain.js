@@ -133,12 +133,15 @@ const SKIES = {
   },
 };
 
+/** Radius the world curves away with. Drawing and projecting must agree, or pins leave their summits. */
+const BEND = 62, FOV = 0.60;
+
 const GLSL = `#version 300 es
 precision highp float; precision highp sampler2D;
 uniform mat4 uVP; uniform vec3 uEye, uFocus; uniform vec4 uBox; uniform float uTime, uEst, uDark, uGhost; uniform vec4 uPick;
 uniform vec3 uSun, uSunC, uAmb, uTop, uLow, uDeep, uShoal, uMistC;
 uniform sampler2D uH, uL, uN;
-const float R = 46.0;
+const float R = ${BEND.toFixed(1)};
 vec3 bend(vec3 p){ vec2 d = p.xz - uFocus.xz; p.y -= dot(d, d) / (2.0 * R); return p; }
 vec2 uvOf(vec2 xz){ return (xz - uBox.xy) / uBox.zw; }
 `;
@@ -189,11 +192,11 @@ void main(){
   nx += (n2.gb - 0.5) * 0.36 * smoothstep(-0.05, 0.12, h) + (n1.gb - 0.5) * 0.16;
   vec3 n = normalize(vec3(nx.x, sqrt(max(0.06, 1.0 - dot(nx, nx))), nx.y));
   float v = (n1.r - 0.5) * 0.12 + (n2.r - 0.5) * 0.07;
-  vec3 sand = vec3(0.72, 0.60, 0.42), dune = vec3(0.45, 0.45, 0.25), moss = vec3(0.24, 0.37, 0.17), heath = vec3(0.15, 0.29, 0.18), rock = vec3(0.41, 0.36, 0.33), pale = vec3(0.74, 0.70, 0.60), bed = vec3(0.32, 0.33, 0.27);
+  vec3 sand = vec3(0.72, 0.60, 0.42), dune = vec3(0.50, 0.43, 0.26), moss = vec3(0.24, 0.37, 0.17), heath = vec3(0.15, 0.29, 0.18), rock = vec3(0.41, 0.36, 0.33), pale = vec3(0.74, 0.70, 0.60), bed = vec3(0.32, 0.33, 0.27);
   float r = rec + v * 0.7;
   vec3 c = mix(bed, sand, smoothstep(uSea - 0.09, uSea + 0.004, rec));
   c = mix(c, dune, smoothstep(uSea + 0.012, uSea + 0.075, r));
-  c = mix(c, moss, smoothstep(uTree - 0.17, uTree + 0.01, r));
+  c = mix(c, moss, smoothstep(uTree - 0.03, uTree + 0.03, rec + v * 0.15)); // green means 70%: a narrow edge, hardly ruffled
   c = mix(c, heath, smoothstep(uTree + 0.05, uTree + 0.14, r));
   c = mix(c, pale, smoothstep(0.86, 0.97, r) * 0.8);
   c = mix(c, rock, smoothstep(0.66, 0.90, steep + v) * 0.6);
@@ -256,8 +259,6 @@ function invert(m) {
   for (let i = 0; i < 4; i++) { let p = i; for (let r = i; r < 4; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r; [a[i], a[p]] = [a[p], a[i]]; const d = a[i][i]; a[i] = a[i].map((v) => v / d); for (let r = 0; r < 4; r++) if (r !== i) { const f = a[r][i]; a[r] = a[r].map((v, c) => v - f * a[i][c]); } }
   const o = new Float32Array(16); for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[c * 4 + r] = a[r][4 + c]; return o;
 }
-const BEND = 62, FOV = 0.60;
-
 class LandView {
   /** onFrame runs after every drawn frame, so labels can follow. Throws when WebGL2 is missing. */
   constructor(canvas, { onFrame = () => {}, still = false } = {}) {

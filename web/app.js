@@ -287,7 +287,7 @@ async function loadQuestion() {
     const { questions } = await api(`/api/quiz/next?${qs}`);
     if (state.session !== s) return; // another set was started meanwhile
     if (!questions || !questions.length) {
-      if (s.queue && s.queue.length) { loadQuestion(); return; } // nothing to ask on this one right now
+      if (s.queue && s.queue.length) { await loadQuestion(); return; } // nothing to ask on this one right now
       if (s.idx > 0) { showSummary(); return; } // ran out of fresh questions early
       quizShow('empty'); return;
     }

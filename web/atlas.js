@@ -53,7 +53,12 @@ function dayWord(t) {
   const d = Math.round((t - atlas.data.now) / DAY);
   return d === 0 ? 'today' : d === -1 ? 'yesterday' : d === 1 ? 'tomorrow' : d < 0 ? `${-d} days ago` : `in ${d} days`;
 }
-const dateOf = (t, long) => new Date(t).toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'short' });
+/** Exam day is a calendar date, not a number of hours away: when the clocks change those can fall on different days. */
+function onDate(t) {
+  const d = atlas.data;
+  return d && dated() && Math.abs(t - d.end) < 60000 ? new Date(`${d.exam_date}T12:00`) : new Date(t);
+}
+const dateOf = (t, long) => onDate(t).toLocaleDateString(undefined, long ? { weekday: 'long', day: 'numeric', month: 'long' } : { day: 'numeric', month: 'short' });
 const dated = () => atlas.data.status === 'upcoming' || atlas.data.status === 'today';
 const endName = () => (dated() ? 'exam day' : 'two weeks from now');
 
@@ -451,7 +456,8 @@ function paintList(vals) {
 function evidence(c) {
   if (!c.answers) return 'Never answered';
   const last = c.events.at(-1);
-  return `${c.correct} of ${plural(c.answers, 'answer')} right, last ${dayWord(last[0])}${c.evidence === 'thin' ? ' · little data' : ''}`;
+  const days = Math.floor((atlas.data.now - last[0]) / DAY), when = days <= 0 ? 'less than a day ago' : days === 1 ? 'a day ago' : `${days} days ago`; // counted as the plan counts them
+  return `${c.correct} of ${plural(c.answers, 'answer')} right, last ${when}${c.evidence === 'thin' ? ' · little data' : ''}`;
 }
 function neighbours(c) {
   const d = atlas.data;
