@@ -156,4 +156,18 @@ describe('readiness plan', () => {
   it('counts calendar days across a daylight-saving change', () => {
     expect(daysBetween('2027-03-27', '2027-03-29')).toBe(2);
   });
+
+  it('a topic just missed is never called likely, and is not said to hold until the exam', () => {
+    for (const exam of [TODAY, '2027-01-11']) {
+      const c = planReadiness([concept('A', hist([false, 0.01]))], exam, TODAY, NOW).concepts[0]!;
+      expect(c.outlook, exam).toBe('unsure');
+      expect(c.due_in_days, exam).toBe(1);
+    }
+  });
+
+  it('describes how long ago in elapsed time, because 20 hours ago may have been yesterday', () => {
+    const why = (d: number) => planReadiness([concept('A', hist([false, d]))], '2027-01-11', TODAY, NOW).today[0]!.why;
+    expect(why(0.8)).toMatch(/missed this less than a day ago/);
+    expect(why(1.2)).toMatch(/missed this a day ago/);
+  });
 });

@@ -77,15 +77,18 @@ export function roughly(p: number): string {
   return n <= 5 ? 'under 10%' : n >= 95 ? 'over 90%' : `about ${n}%`;
 }
 
-function outlookOf(e: Estimate | null): Outlook {
+function outlookOf(e: Estimate | null, last: Review | null): Outlook {
   if (!e) return 'unknown';
   const shown = Math.round(e.mean * 20) * 5; // the figure on screen, so equal figures get equal labels
-  return shown >= 70 ? 'likely' : shown >= 40 ? 'unsure' : 'unlikely';
+  // After a miss the model assumes the explanation was read and stuck. Until a right
+  // answer shows it did, do not call it likely.
+  if (shown >= 70 && last?.correct) return 'likely';
+  return shown >= 40 ? 'unsure' : 'unlikely';
 }
 
 const ago = (ms: number) => {
   const d = Math.floor(ms / DAY_MS);
-  return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`;
+  return d <= 0 ? 'less than a day ago' : d === 1 ? 'a day ago' : `${d} days ago`; // elapsed time: we do not know their midnight
 };
 
 /** First day from now on which estimated recall is below the due line, looking up to a year ahead. */
@@ -132,8 +135,9 @@ export function planReadiness(
 
     let dueIn = seen ? daysUntilDue(m, now) : 0;
     if (recallExam && ahead! <= 1 && recallExam.mean < LAST_DAY_DUE_BELOW) dueIn = 0;
-    if (last && now - last.at < REST_MS) dueIn = Math.max(1, dueIn);
+    // Decided before resting: something missed an hour ago is left alone, but it does not "hold".
     const holds = seen && dueIn > 0 && dueIn >= (ahead ?? 365);
+    if (last && now - last.at < REST_MS) dueIn = Math.max(1, dueIn);
 
     if (dueIn === 0) {
       const pct = recallNow ? roughly(recallNow.mean) : '';
@@ -166,7 +170,7 @@ export function planReadiness(
       evidence: !seen ? 'none' : m.n < ENOUGH_ANSWERS ? 'thin' : 'fair',
       recall_now: recallNow,
       recall_exam: recallExam,
-      outlook: outlookOf(examAt === null ? recallNow : recallExam),
+      outlook: outlookOf(examAt === null ? recallNow : recallExam, last),
       due_in_days: holds ? null : dueIn,
     };
   });
