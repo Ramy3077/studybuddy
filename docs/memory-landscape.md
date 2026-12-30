@@ -29,7 +29,7 @@ never touches a summit. `test/landscape.test.ts` holds it to that. Waves and dri
 
 For each topic: expected recall on exam day after one question today, minus expected recall if left alone, both from the
 model. A multiple-choice question is taken as 3 minutes with reading, a written one as 4½. An exact search picks the
-combination that fits and adds up to the most. Topics answered in the last 12 hours rest. The test compares it with
+combination that fits and adds up to the most (one question per topic; gains under one point are ignored). Topics answered in the last 12 hours rest, and one whose remaining questions are all on an open mock exam is left out. The test compares it with
 every possible combination.
 
 It is often not the weakest topic: one nearly gone may need several visits, one about to slip can be caught in one.
@@ -40,12 +40,12 @@ It is often not the weakest topic: one nearly gone may need several visits, one 
 |---|---|---|
 | Places are worked out once and stored in `concept_places`, per module and topic key | A map that rearranges itself never becomes familiar. New topics find a free spot; nobody moves, even after a re-import | The layout slowly becomes less than ideal as a module grows |
 | Places are shared by everyone on a module | They come from the notes only, never from answers, so the table has no user in it. Students can read it, not write it | |
-| The past is recomputed with only the answers given by then | It shows what the model would have said that day, not hindsight | One fit per answer, thinned to 40 per topic |
+| The past is recomputed with only the answers given by then | It shows what the model would have said that day, not hindsight | Up to 40 snapshots per topic, all taken in one pass over the answers |
 | Hand-written WebGL2, no library | No build step here, and one screen does not justify a 3D engine | About 440 lines of rendering code to look after |
 | It stops drawing when nothing moves, and lowers resolution, not frame rate, on slow devices | Battery. Once still, it redraws once at full sharpness | A slow device looks softer while moving |
 | The list has everything the picture has | For screen readers, for preference, and where WebGL is missing | |
 | The old "confidence" bars left the Atlas | Two different measures of the same thing on one screen would mislead | It is still on the Desk and still picks ordinary questions |
-| Notes stay shut while a topic is on an open mock exam | Same rule as practice | |
+| Notes stay shut while a topic, or the passage it rests on, is part of an open mock exam | Same rule as practice. Two topics can share a passage | |
 | The demo has six invented weeks, and says so | The landscape should be there at first sight | One topic is left unanswered on purpose, to show mist |
 | The demo question bank was not enlarged | Importing it again would delete attempts on hosted accounts | |
 
@@ -63,7 +63,7 @@ ten-question set if its first question was still loading. That affected "Revise 
 
 ## Evidence
 
-- 131 tests pass, 23 of them new: own answers only, places cannot be written by students, access rules, no answers
+- 138 tests pass, 30 of them new: own answers only, places cannot be written by students, access rules, no answers
   leaked, same figures as the Exam page, stable layout, best plan checked by brute force, summit height equals estimate.
 - Driven in headless Chromium at 390 and 1440 px, dark and light: scrub, play, tap, drag, revise and return, reduced
   motion, list, no WebGL, no answers, no exam date, exam today, 1 topic, 40 topics, lost graphics context.
