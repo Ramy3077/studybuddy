@@ -156,6 +156,12 @@ function showScreen(name) {
   } catch (e) { toast(e.message); }
 }
 
+/** Let one part of this screen grow into the next, where the browser can. Otherwise, or with reduced motion, simply go. */
+function morph(go) {
+  if (!document.startViewTransition || calm.matches) { go(); return; }
+  document.startViewTransition(go).finished.catch(() => {});
+}
+
 /* ============================ DASHBOARD ============================ */
 function setGreeting() {
   const h = new Date().getHours();
@@ -215,16 +221,14 @@ function buildDashboard({ land, ready, avg, tested, totals }) {
   const today = ready ? ready.today : [];
   const grid = el('div', { class: 'dash-grid' });
 
-  // hero
+  // hero: the days left, over the land as it stands
   const countdown = days == null
-    ? el('div', {}, el('button', { class: 'btn ghost', onClick: () => showScreen('exam') }, 'Set your exam date →'))
-    : el('div', {}, el('div', { class: 'countdown-num display', text: days <= 0 ? '0' : String(days) }),
-        el('div', { class: 'countdown-label', text: days <= 0 ? 'exam is today, good luck' : days === 1 ? 'day until the exam' : 'days until the exam' }),
-        el('button', { class: 'linkish small', onClick: () => showScreen('exam') }, 'See what you will remember →'));
+    ? el('div', { class: 'dash-count' }, el('button', { class: 'btn ghost', onClick: () => showScreen('exam') }, 'Set your exam date →'))
+    : el('div', { class: 'dash-count' }, el('div', { class: 'countdown-num display', text: days <= 0 ? '0' : String(days) }),
+        el('div', {}, el('div', { class: 'countdown-label', text: days <= 0 ? 'exam is today, good luck' : days === 1 ? 'day until the exam' : 'days until the exam' }),
+          el('button', { class: 'linkish', onClick: () => showScreen('exam') }, 'What you will remember')));
   const ring = el('div', { class: 'ring', style: `--p:${avg}` }, el('b', { text: tested ? `${avg}%` : '–' }), el('span', { text: 'confidence' }));
-  grid.appendChild(el('div', { class: 'card dash-hero' }, countdown, ring));
-
-  if (land && land.concepts.length) grid.appendChild(landPreview(land));
+  grid.appendChild(land && land.concepts.length ? landPreview(land, countdown) : el('div', { class: 'card dash-hero' }, countdown));
 
   // revise next
   const next = el('div', { class: 'card revise-next' },
@@ -235,13 +239,12 @@ function buildDashboard({ land, ready, avg, tested, totals }) {
   grid.appendChild(next);
 
   // module confidence
-  const mod = el('div', { class: 'card' },
+  const mod = el('div', { class: 'card desk-module' }, el('div', {},
     el('p', { class: 'eyebrow', text: moduleName() }),
-    el('div', { class: 'bar', style: 'margin:12px 0 14px' }, el('span', { style: `width:${avg}%` })),
     el('div', { class: 'stat-row' },
       el('div', { class: 'stat' }, el('div', { class: 'n', text: String(totals.answered || 0) }), el('div', { class: 'l', text: 'answered' })),
       el('div', { class: 'stat' }, el('div', { class: 'n', text: String(totals.correct || 0) }), el('div', { class: 'l', text: 'correct' })),
-      el('div', { class: 'stat' }, el('div', { class: 'n', text: String(tested) }), el('div', { class: 'l', text: 'concepts' }))));
+      el('div', { class: 'stat' }, el('div', { class: 'n', text: String(tested) }), el('div', { class: 'l', text: 'topics' })))), ring);
   grid.appendChild(mod);
 
   if (isGuest()) grid.appendChild(el('p', { class: 'demo-sample', text: 'Demo account: some topics are pre-filled with sample progress so you can see the Atlas and the Exam page. Your own answers add to it.' }));
@@ -329,7 +332,7 @@ function renderQuestion(item) {
   }
 
   // reset result + why defensively
-  $('result').hidden = true;
+  $('result').hidden = true; $('quiz-card').classList.remove('answered');
   $('why-box').hidden = true;
   $('why').hidden = true; $('why').disabled = false;
   $('why-status').hidden = true;
@@ -347,7 +350,7 @@ function renderTracker() {
     ticks.appendChild(el('i', { class: cls }));
   }
   $('progress-label').textContent = `Question ${Math.min(state.session.idx + 1, state.session.size)} of ${state.session.size}`;
-  $('streak').textContent = state.session.streak > 1 ? `🔥 ${state.session.streak} streak` : '';
+  $('streak').textContent = state.session.streak > 1 ? `${state.session.streak} streak` : '';
 }
 function selectOption(i) {
   const opts = [...document.querySelectorAll('#q-form .opt')];
@@ -396,7 +399,7 @@ function applyGrade(r) {
   const v = $('verdict');
   v.textContent = r.is_correct ? 'Correct' : 'Not quite';
   v.className = 'verdict pop ' + (r.is_correct ? 'ok' : 'bad');
-  $('feedback').textContent = r.feedback || '';
+  $('feedback').textContent = (r.feedback || '').replace(/^(not quite|correct|incorrect)[.!:]\s*/i, ''); // the heading above already says it
   $('correct-answer').textContent = r.correct_answer || '';
   $('explanation').textContent = r.explanation || '';
   renderMath($('correct-answer')); renderMath($('explanation'));
@@ -407,15 +410,18 @@ function applyGrade(r) {
   state.session.correct += r.is_correct ? 1 : 0;
   state.session.streak = r.is_correct ? state.session.streak + 1 : 0;
   state.session.best = Math.max(state.session.best, state.session.streak);
-  $('streak').textContent = state.session.streak > 1 ? `🔥 ${state.session.streak} streak` : '';
+  $('streak').textContent = state.session.streak > 1 ? `${state.session.streak} streak` : '';
   const tick = $('set-ticks').children[state.session.idx]; if (tick) { tick.className = 'done'; }
 
-  $('result').hidden = false;
+  const last = state.session.idx + 1 >= state.session.size;
+  $('next').textContent = last ? (state.session.from === 'land' ? 'See the land change →' : 'Finish →') : 'Next →';
+  if (last && state.session.from === 'land') fetchLandEarly();
+  $('result').hidden = false; $('quiz-card').classList.add('answered');
   $('next').focus({ preventScroll: true });
   if (!r.is_correct) {
     // open the grounded explanation straight away, whatever the question type, and bring it on screen
     explainWhy();
-    try { $('why-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* old browsers */ }
+    try { $('why-box').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'nearest' }); } catch { /* old browsers */ }
   }
 }
 function nextQuestion() {
@@ -429,8 +435,9 @@ function showSummary() {
   state.session.done = true; state.current = null;
   const asked = state.session.idx;
   const land = state.session.from === 'land';
-  if (!asked && land) { showScreen('progress'); return; } // everything was skipped
-  $('sum-land').className = land ? 'btn primary' : 'btn ghost'; $('new-set').className = land ? 'btn ghost' : 'btn primary';
+  if (land) { // the land itself is the result: no page in between. With nothing answered, just go back
+    const { correct } = state.session; state.session = null; showScreen('progress'); atlas.result = asked ? { correct, asked } : null; window.scrollTo({ top: 0 }); return;
+  }
   $('sum-score').textContent = `${state.session.correct}/${asked}`;
   const pct = asked ? Math.round((state.session.correct / asked) * 100) : 0;
   $('sum-detail').textContent = `${pct}% this set · best streak ${state.session.best}`;

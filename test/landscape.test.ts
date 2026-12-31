@@ -232,6 +232,14 @@ describe('the shape of the land', () => {
     for (const name of ['ground', 'water', 'mist']) expect(Number(SHADERS[name][0].match(/float R = ([\d.]+)/)[1])).toBe(BEND);
   });
 
+  it('trees and birds appear only above the green line', () => {
+    const { SHADERS } = vm.runInContext('({ SHADERS })', ctx);
+    // k is how far a tree or bird is grown. It starts at 0 on the line, and anything not grown is thrown away.
+    expect(SHADERS.tree[0]).toMatch(/k = smoothstep\(0\.0, [\d.]+, rec - uTree - /);
+    expect(SHADERS.bird[0]).toMatch(/k = smoothstep\(0\.0, [\d.]+, h \/ uRelief \+ uSea - uTree\)/);
+    for (const name of ['tree', 'bird']) expect(SHADERS[name][0]).toMatch(/gl_Position = k < 0\.02 \? vec4\(2\.0/);
+  });
+
   it('no ground anywhere stands higher than the best-remembered topic', () => {
     const now = [0.7, 0.45, 0.3, 0.6];
     field.shape(now, now, flat, flat);
@@ -373,5 +381,26 @@ describe('landscape routes', () => {
     const after = await withUser(alice.id, (db) => getGeography(db, mid));
     expect(after.places.get(again)).toEqual(was);
     expect(after.places.get(ids[0]!)).toEqual(p!.places.get(ids[0]!));
+  });
+});
+
+describe('coming back from revising', () => {
+  it('the land goes from the old estimate to the new one, never past it, and ends exactly on it', () => {
+    const items = [{ i: 0, from: 0.4, to: 0.85, m0: 0.6, wear: 0.4, up: true, delay: 0.9, x: 0, z: 0 }, { i: 1, from: 0.8, to: 0.6, m0: 0.2, wear: 0, up: false, delay: 1.4, x: 1, z: 0 }];
+    const atlas: any = {
+      reward: { t: 0, items, end: 4, close: false }, cur: { h: [0.4, 0.8], m: [0.6, 0.2], w: [0.4, 0] }, goal: { h: [0.85, 0.6], m: [0.1, 0.3], w: [0, 0.1] },
+      view: {}, labels: items.map(() => ({ node: { classList: { toggle() {}, remove() {} } } })),
+    };
+    const { stepReward } = atlasPart(['stepReward'], { atlas });
+    let last = [...atlas.cur.h], frames = 0;
+    while (stepReward(1 / 60)) {
+      const [up, down] = atlas.cur.h;
+      expect(up).toBeGreaterThanOrEqual(last[0] - 1e-9); expect(up).toBeLessThanOrEqual(0.85 + 1e-9);
+      expect(down).toBeLessThanOrEqual(last[1] + 1e-9); expect(down).toBeGreaterThanOrEqual(0.6 - 1e-9);
+      for (const [x] of atlas.view.rises) expect(x).toBe(0); // only the topic that rose is lit
+      last = [up, down]; expect(++frames).toBeLessThan(600);
+    }
+    expect(atlas.cur.h[0]).toBeCloseTo(0.85, 9); expect(atlas.cur.h[1]).toBeCloseTo(0.6, 9);
+    expect(atlas.cur.m[0]).toBeCloseTo(0.1, 9); expect(atlas.reward).toBeNull();
   });
 });
