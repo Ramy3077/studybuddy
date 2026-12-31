@@ -232,6 +232,14 @@ describe('the shape of the land', () => {
     for (const name of ['ground', 'water', 'mist']) expect(Number(SHADERS[name][0].match(/float R = ([\d.]+)/)[1])).toBe(BEND);
   });
 
+  it('trees and birds appear only above the green line', () => {
+    const { SHADERS } = vm.runInContext('({ SHADERS })', ctx);
+    // k is how far a tree or bird is grown. It starts at 0 on the line, and anything not grown is thrown away.
+    expect(SHADERS.tree[0]).toMatch(/k = smoothstep\(0\.0, [\d.]+, rec - uTree - /);
+    expect(SHADERS.bird[0]).toMatch(/k = smoothstep\(0\.0, [\d.]+, h \/ uRelief \+ uSea - uTree\)/);
+    for (const name of ['tree', 'bird']) expect(SHADERS[name][0]).toMatch(/gl_Position = k < 0\.02 \? vec4\(2\.0/);
+  });
+
   it('no ground anywhere stands higher than the best-remembered topic', () => {
     const now = [0.7, 0.45, 0.3, 0.6];
     field.shape(now, now, flat, flat);
@@ -373,5 +381,52 @@ describe('landscape routes', () => {
     const after = await withUser(alice.id, (db) => getGeography(db, mid));
     expect(after.places.get(again)).toEqual(was);
     expect(after.places.get(ids[0]!)).toEqual(p!.places.get(ids[0]!));
+  });
+});
+
+describe('coming back from revising', () => {
+  it('a label changed on the way is written again afterwards, so leaving halfway cannot strand a passing number', () => {
+    const src = readFileSync(new URL('../web/atlas.js', import.meta.url), 'utf8');
+    const body = src.slice(src.indexOf('function placeLabels'), src.indexOf('function walk('));
+    const text = { textContent: 'about 75%' }, node = { querySelector: () => text, classList: { toggle() {}, add() {}, remove() {} }, style: {}, lastChild: { style: {} } };
+    const label: any = { c: { id: 'a' }, level: 'high', rank: -1, look: 'high|-1|false|about 75%', said: '', w: 80, h: 30, node };
+    const atlas: any = { labels: [label], cur: { h: [0.3] }, change: null, picked: null, reward: { items: [{ i: 0 }] } };
+    const { placeLabels } = vm.runInNewContext(`${body.slice(0, body.indexOf('\n}\n') + 3)};({ placeLabels })`, { atlas, $: () => null, document: { querySelector: () => null }, elevation: (h: number) => h, say: (h: number) => `about ${Math.round(h * 100)}%`, Math, Set });
+    placeLabels({ canvas: { clientWidth: 390, clientHeight: 500, classList: { add() {} } }, field: { nodes: [{ x: 0, y: 0 }] }, project: () => ({ x: 200, y: 200 }) });
+    expect(text.textContent).toBe('about 30%');
+    expect(label.look).toBe(''); // paintLabels skips a label whose look is unchanged
+  });
+  it('the land goes from the old estimate to the new one, never past it, and ends exactly on it', () => {
+    const items = [{ i: 0, from: 0.4, to: 0.85, m0: 0.6, wear: 0.4, up: true, delay: 0.9, x: 0, z: 0 }, { i: 1, from: 0.8, to: 0.6, m0: 0.2, wear: 0, up: false, delay: 1.4, x: 1, z: 0 }];
+    const atlas: any = {
+      reward: { t: 0, items, end: 4, close: false }, cur: { h: [0.4, 0.8], m: [0.6, 0.2], w: [0.4, 0] }, goal: { h: [0.85, 0.6], m: [0.1, 0.3], w: [0, 0.1] },
+      view: {}, labels: items.map(() => ({ node: { classList: { toggle() {}, remove() {} } } })),
+    };
+    const { stepReward } = atlasPart(['stepReward'], { atlas });
+    let last = [...atlas.cur.h], frames = 0;
+    while (stepReward(1 / 60)) {
+      const [up, down] = atlas.cur.h;
+      expect(up).toBeGreaterThanOrEqual(last[0] - 1e-9); expect(up).toBeLessThanOrEqual(0.85 + 1e-9);
+      expect(down).toBeLessThanOrEqual(last[1] + 1e-9); expect(down).toBeGreaterThanOrEqual(0.6 - 1e-9);
+      for (const [x] of atlas.view.rises) expect(x).toBe(0); // only the topic that rose is lit
+      last = [up, down]; expect(++frames).toBeLessThan(600);
+    }
+    expect(atlas.cur.h[0]).toBeCloseTo(0.85, 9); expect(atlas.cur.h[1]).toBeCloseTo(0.6, 9);
+    expect(atlas.cur.m[0]).toBeCloseTo(0.1, 9); expect(atlas.reward).toBeNull();
+  });
+});
+
+describe('drawing on a slow device', () => {
+  const { strain } = vm.runInNewContext(`${readFileSync(new URL('../web/terrain.js', import.meta.url), 'utf8')};({ strain })`, { Math }) as { strain: (slow: number, gap: number) => number };
+  const framesToDrop = (gap: number) => { let s = 0, n = 0; while (s <= 12 && n < 200) { s = strain(s, gap); n++; } return n; };
+  it('lowers the resolution quickly when frames are very late, also past 400 ms, and never at full speed', () => {
+    expect(framesToDrop(134)).toBeLessThanOrEqual(3);
+    expect(framesToDrop(600)).toBeLessThanOrEqual(3);
+    expect(framesToDrop(33)).toBe(13);
+    expect(framesToDrop(16.7)).toBe(200);
+  });
+  it('one pause is not a slow device', () => {
+    expect(strain(0, 5000)).toBe(0);
+    expect(strain(0, 300)).toBeLessThan(12);
   });
 });

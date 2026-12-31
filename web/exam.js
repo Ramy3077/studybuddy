@@ -45,7 +45,7 @@ function saveExamDate(date) {
 async function loadExam() {
   if (paper.data && paper.data.state !== 'submitted') { showPaper(); return; }
   stopTimer(); paper.data = null;
-  const body = $('exam-body');
+  const body = $('exam-body'); body.className = 'exam-body';
   $('exam-head').hidden = false;
   body.innerHTML = skeletonList(4);
   try {
@@ -53,7 +53,7 @@ async function loadExam() {
     const q = `?module=${encodeURIComponent(state.module)}`;
     const [ready, mock] = await Promise.all([fetchReadiness().then(migrateLocalExamDate), api('/api/mock' + q)]);
     if (!ready.concepts.length) { body.innerHTML = emptyState('No questions yet', 'This module has no questions to revise from yet.'); return; }
-    body.innerHTML = '';
+    body.innerHTML = ''; body.className = 'exam-body plan';
     body.append(dateCard(ready), todayCard(ready), mockCard(mock, ready), outlookCard(ready));
     renderMath(body);
   } catch (e) { body.innerHTML = errorState(e.message); }
@@ -79,7 +79,7 @@ function dateCard(r) {
     || (r.days_left === 1 ? '1 day to go' : `${r.days_left} days to go`);
   const sub = { none: 'Set the date to see what you are likely to remember on the day.', past: 'Set the next one to get a new forecast.', today: 'A quick look at anything shaky, then trust what you know.' }[r.status]
     || niceDate(r.exam_date);
-  return el('div', { class: 'card exam-date-card' },
+  return el('div', { class: 'card exam-date-card wide' },
     el('div', {}, el('h3', { class: 'exam-days display', text: title }), el('p', { class: 'muted', text: sub }),
       isGuest() && has ? el('p', { class: 'demo-sample', text: 'Sample date for the demo. Change it to your own.' }) : null),
     el('div', { class: 'exam-date-edit' }, el('label', { class: 'field' }, el('span', { text: 'Exam date' }), input),
@@ -115,7 +115,7 @@ function outlookCard(r) {
   const val = (c) => (dated ? c.recall_exam : c.recall_now);
   const rows = [...r.concepts].sort((a, b) => (val(a) ? val(a).mean : 2) - (val(b) ? val(b).mean : 2));
   const counts = ['likely', 'unsure', 'unlikely', 'unknown'].map((k) => [k, r.concepts.filter((c) => c.outlook === k).length]).filter(([, n]) => n);
-  const card = el('div', { class: 'card' },
+  const card = el('div', { class: 'card wide' },
     el('p', { class: 'eyebrow', text: 'Topic by topic' }),
     el('h3', { class: 'card-title', text: dated && r.days_left > 0 ? 'What you would remember on exam day' : 'What you would remember right now' }),
     el('p', { class: 'muted small', text: `${dated && r.days_left > 0 ? 'If you did no more revision from today. ' : ''}The mark is the best estimate, the band is the likely range. A wide band means there is little to go on.` }),
@@ -224,7 +224,7 @@ async function closedElsewhere() {
 function showPaper() {
   $('exam-head').hidden = true;
   const p = paper.data;
-  const body = $('exam-body'); body.innerHTML = '';
+  const body = $('exam-body'); body.innerHTML = ''; body.className = 'exam-body sheet';
   const pips = el('div', { class: 'pips', id: 'pips', role: 'group', 'aria-label': 'Questions' });
   p.items.forEach((it, i) => pips.appendChild(el('button', { class: 'pip', onClick: () => goTo(i) }, String(i + 1))));
   body.appendChild(el('article', { class: 'card quiz-card paper' },
@@ -369,7 +369,7 @@ async function handIn() {
 function showDebrief(d) {
   stopTimer();
   $('exam-head').hidden = true;
-  const body = $('exam-body'); body.innerHTML = '';
+  const body = $('exam-body'); body.innerHTML = ''; body.className = 'exam-body sheet';
   const missed = d.items.filter((i) => i.outcome !== 'correct');
   const right = d.items.filter((i) => i.outcome === 'correct');
   const missedConcepts = [...new Set(missed.map((i) => i.concept_id))];
