@@ -1,0 +1,170 @@
+/* Ink on water. One accent, the magenta that sea charts keep for "attend to this".
+   Upright letters stand on land; italic letters are in the water, as on any chart. */
+:root {
+  --ink: #12303c;
+  --soft: #2a4a56;
+  --deep: #174f66;
+  --mark: #a3135f;
+  --on-mark: #fff;
+  --slip: #f0f5f1;
+  --rule: #12303c;
+  --field: #fff;
+  --halo: rgb(226 240 236 / 0.92);
+  --halo-sea: rgb(172 212 214 / 0.9);
+  --sea: #82b5bf;
+  color-scheme: light;
+  font: 500 17px/1.4 'Alegreya Sans', 'Gill Sans', Optima, Candara, sans-serif;
+}
+:root.night {
+  --ink: #e4eeee;
+  --soft: #bed0d3;
+  --deep: #9fd3e0;
+  --mark: #ff8ac4;
+  --on-mark: #2b0418;
+  --slip: #10262f;
+  --rule: #8fb0b8;
+  --field: #0a1b22;
+  --halo: rgb(9 26 34 / 0.9);
+  --halo-sea: rgb(9 30 40 / 0.85);
+  --sea: #091d2b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sea); color: var(--ink); overscroll-behavior: none; }
+[hidden] { display: none !important; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; text-align: inherit; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2.5px solid var(--mark); outline-offset: 3px; }
+h1, h2, h3, p { margin: 0; }
+
+#app, .sheet, .sheet canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+.sheet canvas { touch-action: none; cursor: grab; display: block; }
+.sheet canvas:active { cursor: grabbing; }
+.names { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+
+/* ---- words on the map ---- */
+.peak { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: auto; color: var(--ink); white-space: nowrap; }
+.peak::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; } /* room for a thumb */
+.peak .top { position: absolute; left: -5px; top: -8px; width: 0; height: 0; border: 5px solid transparent; border-top-width: 0; border-bottom: 8.5px solid var(--ink); filter: drop-shadow(0 0 1.5px var(--halo)); }
+.peak .word { position: absolute; padding: 2px 3px; font-size: 16px; line-height: 1.12; text-shadow: 0 0 2px var(--halo), 0 0 3px var(--halo), 0 0 5px var(--halo), 0 0 9px var(--halo); max-width: 11.5em; width: max-content; white-space: normal; text-wrap: balance; }
+.peak .word b { font-weight: 700; }
+.peak .word i { font-style: normal; font-size: 0.88em; margin-left: 0.35em; font-variant-numeric: lining-nums; }
+.peak.low .top { border-bottom-color: var(--mark); }
+.peak.low .word i { color: var(--mark); font-weight: 700; }
+.peak.under { color: var(--deep); }
+.peak.under .word { font-family: Alegreya, 'Hoefler Text', Georgia, serif; font-style: italic; text-shadow: 0 0 3px var(--halo-sea), 0 0 5px var(--halo-sea), 0 0 8px var(--halo-sea); }
+.peak.under .word b { font-weight: 400; font-size: 1.06em; }
+.peak.under .top { border: 0; width: 9px; height: 9px; left: -4.5px; top: -4.5px; background: linear-gradient(var(--deep), var(--deep)) center/100% 1.6px no-repeat, linear-gradient(var(--deep), var(--deep)) center/1.6px 100% no-repeat; } /* the chart sign for a rock under water */
+.many .peak:not(:hover, :focus-visible, .picked) .top { transform: scale(0.72); }
+.peak.mini .word { visibility: hidden; }
+.peak.mini:is(:hover, :focus-visible) .word { visibility: visible; z-index: 3; }
+.peak:is(:hover, :focus-visible, .picked) { z-index: 4; }
+.peak:focus-visible { outline: none; }
+.peak:focus-visible .word { outline: 2.5px solid var(--mark); background: var(--slip); text-shadow: none; }
+.peak.picked .word b { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.region { position: absolute; left: 0; top: 0; font-weight: 500; font-size: 13px; letter-spacing: 0.3em; text-transform: uppercase; white-space: nowrap; color: var(--soft); text-shadow: 0 0 3px var(--halo-sea), 0 0 6px var(--halo-sea); }
+
+/* ---- the margin of the sheet ---- */
+.head { position: absolute; left: max(28px, env(safe-area-inset-left)); top: max(22px, env(safe-area-inset-top)); max-width: min(25rem, 40vw); pointer-events: none; }
+.head h1 { font: italic 400 clamp(33px, 4vw, 52px) / 1 Alegreya, 'Hoefler Text', Georgia, serif; letter-spacing: -0.01em; text-shadow: 0 0 12px var(--halo-sea); overflow-wrap: anywhere; }
+.head .say { margin-top: 8px; font-size: 19px; line-height: 1.32; text-shadow: 0 0 4px var(--halo-sea), 0 0 10px var(--halo-sea); text-wrap: pretty; }
+.head .sample { display: inline-block; margin-bottom: 8px; padding: 1px 9px 2px; border: 1.5px solid var(--mark); color: var(--mark); font-weight: 700; font-size: 15px; background: var(--halo); }
+.margin { position: absolute; right: max(24px, env(safe-area-inset-right)); top: max(24px, env(safe-area-inset-top)); display: flex; gap: 22px; }
+.margin button { padding: 8px 0; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; text-shadow: 0 0 6px var(--halo-sea); }
+.margin button:hover, .plain:hover { color: var(--mark); }
+.glass { position: absolute; right: max(24px, env(safe-area-inset-right)); bottom: 152px; display: grid; gap: 2px; }
+.glass button { width: 44px; height: 44px; text-align: center; font-size: 25px; line-height: 1; text-shadow: 0 0 6px var(--halo-sea); }
+.glass .whole { font-size: 14px; line-height: 1.1; }
+
+.foot { position: absolute; left: max(28px, env(safe-area-inset-left)); right: max(24px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); }
+.do { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; margin-bottom: 16px; width: fit-content; }
+.go { background: var(--mark); color: var(--on-mark); font-weight: 700; font-size: 18px; padding: 11px 20px 12px; min-height: 46px; }
+.go:hover { filter: brightness(1.12); }
+.go:active { transform: translateY(1px); }
+.go:disabled { opacity: 0.5; cursor: default; }
+.plain { min-height: 44px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; font-size: 18px; text-shadow: 0 0 6px var(--halo-sea); }
+.slip .plain { text-shadow: none; }
+
+/* The sheet's ruled border, one bar to a week: drag along it to move through time. */
+.time { position: relative; height: 44px; }
+.time .bars { position: absolute; left: 0; right: 0; top: 7px; height: 8px; border: 1.5px solid var(--ink); background-color: var(--halo); }
+.time .bars span { position: absolute; top: 0; bottom: 0; background: var(--ink); }
+.time .bars .ahead { opacity: 0.45; }
+.time .tick { position: absolute; top: 21px; font-size: 14.5px; transform: translateX(-50%); white-space: nowrap; text-shadow: 0 0 4px var(--halo-sea), 0 0 7px var(--halo-sea); }
+.time .tick.first { transform: none; }
+.time .tick.last { transform: translateX(-100%); }
+.time .hand { position: absolute; top: -3px; width: 4px; height: 27px; margin-left: -2px; background: var(--mark); pointer-events: none; box-shadow: 0 0 0 1.5px var(--halo); }
+.time .hand::before { content: ''; position: absolute; left: -6px; top: -5px; border: 8px solid transparent; border-top: 10px solid var(--mark); border-bottom: 0; }
+.time input { position: absolute; left: -10px; width: calc(100% + 20px); top: -14px; height: 44px; margin: 0; opacity: 0; cursor: ew-resize; touch-action: none; }
+.time input:focus-visible ~ .hand { outline: 2.5px solid var(--mark); outline-offset: 4px; }
+
+/* ---- the slip of paper laid on the map ---- */
+.slip { position: absolute; left: max(28px, env(safe-area-inset-left)); bottom: 100px; width: 25rem; max-width: calc(100vw - 32px); max-height: calc(100dvh - 130px); overflow: auto; overscroll-behavior: contain; background: var(--slip); border: 1.5px solid var(--rule); outline: 1px solid var(--rule); outline-offset: 3px; padding: 20px 22px 20px; box-shadow: 0 0 0 4px var(--slip); }
+.slip.wide { top: 24px; bottom: auto; width: 34rem; max-height: calc(100dvh - 48px); }
+.slip:focus { outline: 1px solid var(--rule); }
+.slip .where { font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--soft); padding-right: 40px; }
+.slip h2 { font: italic 400 32px/1.08 Alegreya, 'Hoefler Text', Georgia, serif; margin: 4px 0 12px; padding-right: 34px; overflow-wrap: anywhere; }
+.slip h3 { font-size: 17px; font-weight: 700; margin: 20px 0 4px; }
+.slip p + p { margin-top: 10px; }
+.slip .shut { position: absolute; right: 8px; top: 8px; width: 44px; height: 44px; text-align: center; font-size: 24px; line-height: 1; }
+.slip .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 18px; }
+.slip .quiet { color: var(--soft); font-size: 16px; }
+.slip .answer { white-space: pre-line; font-size: 21px; line-height: 1.32; border-top: 1.5px solid var(--rule); padding-top: 12px; margin-top: 12px; overflow-wrap: anywhere; }
+.slip .yours { white-space: pre-line; color: var(--soft); overflow-wrap: anywhere; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.two button { border: 1.5px solid var(--rule); min-height: 50px; padding: 8px; text-align: center; font-weight: 700; font-size: 18px; }
+.two button:hover { background: var(--ink); color: var(--slip); }
+label { display: block; font-weight: 700; margin-top: 14px; }
+label .hint { font-weight: 500; color: var(--soft); }
+input[type='text'], textarea, select { display: block; width: 100%; margin-top: 4px; padding: 9px 11px; background: var(--field); border: 1.5px solid var(--rule); border-radius: 0; font-size: 18px; font-weight: 500; }
+textarea { resize: vertical; min-height: 66px; line-height: 1.35; }
+::placeholder { color: var(--soft); opacity: 0.85; }
+
+.index { list-style: none; margin: 0; padding: 0; }
+.index li button { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 44px; padding: 8px 0; }
+.index li button:hover b { color: var(--mark); }
+.index b { font-weight: 500; font-size: 18px; overflow-wrap: anywhere; }
+.index .dots { flex: 1; min-width: 14px; border-bottom: 1.5px dotted var(--soft); transform: translateY(-4px); }
+.index .low { color: var(--mark); font-weight: 700; }
+.index .under b { font-family: Alegreya, Georgia, serif; font-style: italic; color: var(--deep); }
+
+.scale { display: grid; grid-template-columns: 74px 1fr; gap: 0 14px; margin: 14px 0 4px; font-size: 16px; line-height: 1.25; }
+.scale > div { min-height: 48px; border: 1.5px solid var(--rule); border-bottom: 0; }
+.scale > p { margin: 0; padding: 4px 0 6px; }
+.scale > div:nth-last-of-type(1) { border-bottom: 1.5px solid var(--rule); }
+
+.note { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); background: var(--ink); color: var(--slip); padding: 9px 16px; display: flex; gap: 16px; align-items: center; width: max-content; max-width: min(34rem, calc(100vw - 28px)); z-index: 6; }
+.note button { text-decoration: underline; font-weight: 700; min-height: 32px; white-space: nowrap; }
+.warn { border: 1.5px solid var(--mark); padding: 10px 12px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 700px) {
+  .head { left: 18px; right: 18px; top: max(52px, calc(env(safe-area-inset-top) + 44px)); max-width: none; }
+  .head .say { font-size: 18px; }
+  .margin { left: 18px; right: 18px; top: max(4px, env(safe-area-inset-top)); justify-content: space-between; gap: 10px; }
+  .margin button { min-height: 44px; }
+  .foot { left: 18px; right: 18px; }
+  .do { width: 100%; justify-content: space-between; margin-bottom: 14px; }
+  .glass { right: 10px; bottom: 136px; }
+  .glass .nudge { display: none; } /* two fingers do this */
+  .slip, .slip.wide { left: 7px; right: 7px; top: auto; bottom: max(7px, env(safe-area-inset-bottom)); width: auto; max-width: none; max-height: 86dvh; padding: 16px 18px 18px; }
+  .slip.visit { max-height: 60dvh; }
+  .slip h2 { font-size: 28px; margin-bottom: 8px; }
+  .slip .shut { right: 4px; top: 4px; }
+  .peak .word { font-size: 14.5px; max-width: 9em; }
+  .region { font-size: 11.5px; letter-spacing: 0.24em; }
+  .has-slip .foot, .has-slip .glass, .has-slip .margin { visibility: hidden; }
+  .has-slip .head { top: max(16px, env(safe-area-inset-top)); }
+  .note { bottom: 146px; }
+  .has-slip .note { top: 12px; bottom: auto; }
+}
+
+.has-slip .head h1 { display: none; }
+@media (min-width: 701px) { .has-slip .do { visibility: hidden; } }
+@media (max-height: 520px) and (min-width: 701px) { .slip { bottom: 12px; max-height: calc(100dvh - 24px); } .head h1 { font-size: 28px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .slip { animation: laid 0.28s cubic-bezier(0.2, 0.8, 0.3, 1); }
+  .head .say.new { animation: ink 0.7s ease-out; }
+  @keyframes laid { from { transform: translateY(14px); opacity: 0; } }
+  @keyframes ink { from { opacity: 0; } }
+}

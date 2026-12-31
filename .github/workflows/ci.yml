@@ -36,3 +36,25 @@ jobs:
       # Creates the pgvector extension + RLS app role, then applies migrations.
       - run: npm run migrate
       - run: npm test
+
+  # Memory Landscape stands on its own: no database, no secrets, its own lockfile.
+  landscape:
+    runs-on: ubuntu-24.04 # later releases name the WebKit driver differently
+    defaults:
+      run:
+        working-directory: landscape
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: landscape/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb
+      # Uses the Chrome that comes with the runner, and Ubuntu's WebKit.
+      - run: xvfb-run -a npm run test:browser
+        env:
+          REQUIRE_WEBKIT: 1

@@ -1,0 +1,27 @@
+{
+  "name": "memory-landscape",
+  "version": "0.1.0",
+  "description": "What you remember, as islands the sea takes back as you forget",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20.19" },
+  "scripts": {
+    "start": "vite --open",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:browser": "vite build && node scripts/browser.mjs && node scripts/publish.mjs --check && node scripts/frame.mjs",
+    "publish:file": "vite build && node scripts/publish.mjs",
+    "check": "npm run typecheck && npm test && npm run test:browser",
+    "pictures": "vite build && node scripts/pictures.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/alegreya": "^5.0.0",
+    "@fontsource/alegreya-sans": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "playwright-core": "^1.50.0",
+    "typescript": "^5.7.2",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.4"
+  }
+}
