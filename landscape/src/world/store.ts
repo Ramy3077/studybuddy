@@ -1,6 +1,6 @@
 // The atlas lives in this browser and nowhere else. Every change is read, changed and written in one step, so two
 // open tabs add to each other instead of overwriting each other.
-import { readWorld, writeWorld } from './transfer.js';
+import { mergeWorlds, readWorld, writeWorld } from './transfer.js';
 import { emptyWorld, type World } from './types.js';
 
 export const KEY = 'memory-landscape';
@@ -15,6 +15,8 @@ export class Store {
   private memory: World | null = null;
   /** The saved text is unreadable and there was no room to set it aside. It must not be written over. */
   private stuck = false;
+  /** Every thing this tab has had. A saved thing not among them was added by another tab. */
+  private known = new Set<string>();
 
   constructor(
     private box: Box | null,
@@ -34,10 +36,27 @@ export class Store {
     try {
       const { world, dropped } = readWorld(JSON.parse(raw), this.clock());
       if (dropped) this.setAside(raw);
-      return (this.memory = world);
+      return this.remember(world);
     } catch {
       this.setAside(raw);
       return null;
+    }
+  }
+
+  private remember(w: World): World {
+    w.things.forEach((t) => this.known.add(t.id));
+    return (this.memory = w);
+  }
+  /** While saving failed, another tab may have managed to. Its things and visits are taken in before anything is written. */
+  private catchUp(w: World): World {
+    try {
+      const raw = this.box?.getItem(KEY);
+      if (!raw) return w;
+      const { world } = readWorld(JSON.parse(raw), this.clock());
+      const here = new Set(w.things.map((t) => t.id));
+      return mergeWorlds(w, { ...world, title: w.title, things: world.things.filter((t) => here.has(t.id) || !this.known.has(t.id)) }).world;
+    } catch {
+      return w;
     }
   }
 
@@ -67,8 +86,8 @@ export class Store {
 
   /** Changes the latest saved atlas, not the copy this tab happened to have. */
   update(change: (w: World) => World): World {
-    const next = change(this.load() ?? emptyWorld());
-    this.memory = next;
+    const changed = change(this.load() ?? emptyWorld());
+    const next = this.remember(this.failed ? this.catchUp(changed) : changed);
     try {
       if (!this.box || this.stuck) throw new Error('cannot save');
       this.box.setItem(KEY, writeWorld(next));

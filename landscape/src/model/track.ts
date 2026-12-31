@@ -30,10 +30,15 @@ export interface Reading {
  * Writing something down is studying it, not proof of remembering it. The model is told so with an answer that
  * could not have been wrong (guess 1): that starts the clock and leaves every belief about the memory as it was.
  */
-export const reviewsOf = (t: Pick<Thing, 'created' | 'visits'>): Review[] => [
-  { at: t.created, correct: true, guess: 1 },
-  ...[...t.visits].sort((a, b) => a[0] - b[0]).map(([at, ok]: Visit) => ({ at: Math.max(at, t.created), correct: ok === 1, guess: 0 })),
-];
+export const reviewsOf = (t: Pick<Thing, 'created' | 'visits'>, now = Infinity): Review[] => {
+  const created = Math.min(t.created, now);
+  return [
+    { at: created, correct: true, guess: 1 },
+    ...happened(t.visits, now).sort((a, b) => a[0] - b[0]).map(([at, ok]: Visit) => ({ at: Math.max(at, created), correct: ok === 1, guess: 0 })),
+  ];
+};
+/** Visits up to now. Later ones mean a clock was wrong, here or on another device: they are kept, and wait. */
+const happened = (visits: Visit[], now: number) => visits.filter(([at]) => at <= now + 60_000);
 
 const point = (m: Memory, t: number): Point => {
   const e = recallAt(m, t);
@@ -88,8 +93,8 @@ export function readTrack(track: Point[], t: number): Reading | null {
   return { mean: a[1] + (b[1] - a[1]) * k, low: a[2] + (b[2] - a[2]) * k, high: a[3] + (b[3] - a[3]) * k };
 }
 
-export const recallNow = (t: Thing, at: number): Reading => recallAt(fitMemory(reviewsOf(t), at), at);
-export const lastSeen = (t: Thing) => t.visits.reduce((a, [at]) => Math.max(a, at), t.created);
+export const recallNow = (t: Thing, at: number): Reading => recallAt(fitMemory(reviewsOf(t, at), at), at);
+export const lastSeen = (t: Thing, now = Infinity) => happened(t.visits, now).reduce((a, [at]) => Math.max(a, at), Math.min(t.created, now));
 
 export interface Round {
   /** Worth a visit today, most helpful first, never more than ROUND. */
@@ -105,8 +110,8 @@ export function planRound(things: Thing[], now: number): Round {
   const due: { t: Thing; gain: number }[] = [];
   const later: { m: Memory; t: Thing }[] = [];
   for (const t of things) {
-    const m = fitMemory(reviewsOf(t), now);
-    if (now - lastSeen(t) >= REST && recallAt(m, now).mean < FIRM) due.push({ t, gain: recallIfRevised(m, now, now + HORIZON) - recallAt(m, now + HORIZON).mean });
+    const m = fitMemory(reviewsOf(t, now), now);
+    if (now - lastSeen(t, now) >= REST && recallAt(m, now).mean < FIRM) due.push({ t, gain: recallIfRevised(m, now, now + HORIZON) - recallAt(m, now + HORIZON).mean });
     else later.push({ m, t });
   }
   due.sort((a, b) => b.gain - a.gain || a.t.created - b.t.created || (a.t.id < b.t.id ? -1 : 1));
@@ -116,7 +121,7 @@ export function planRound(things: Thing[], now: number): Round {
       const cap = next ? next.days : 365;
       for (let d = 1; d < cap; d++) {
         const at = now + d * DAY;
-        if (at - lastSeen(t) >= REST && recallAt(m, at).mean < FIRM) {
+        if (at - lastSeen(t, now) >= REST && recallAt(m, at).mean < FIRM) {
           next = { thing: t, days: d };
           break;
         }

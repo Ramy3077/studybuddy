@@ -5,8 +5,11 @@ import { DEFAULT_REGION, DEFAULT_TITLE, FORMAT, LIMITS, newId, type Thing, type 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const tidy = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
 export const tidyDetail = (v: unknown) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, LIMITS.detail).trim() : '');
-/** Year 2000 on. Anything earlier is a damaged clock, not a memory. */
-const isTime = (v: unknown, now: number): v is number => typeof v === 'number' && Number.isFinite(v) && v > 946_684_800_000 && v <= now + 60_000;
+/** Year 2000 to 2100. A time later than now is kept: it is this device's clock that may be wrong, and the model waits for it. */
+const isTime = (v: unknown): v is number => typeof v === 'number' && v > 946_684_800_000 && v < 4_102_444_800_000;
+
+/** Further out than a full atlas ever reaches. Two things at opposite ends of the world would leave a map of nothing. */
+const FAR = 60;
 
 export class ImportError extends Error {}
 
@@ -36,15 +39,15 @@ export function readWorld(data: unknown, now: number): Reading {
     }
     seen.add(id);
     const visits = (Array.isArray(raw.visits) ? raw.visits : [])
-      .filter((v): v is Visit => Array.isArray(v) && isTime(v[0], now) && (v[1] === 0 || v[1] === 1))
+      .filter((v): v is Visit => Array.isArray(v) && isTime(v[0]) && (v[1] === 0 || v[1] === 1))
       .map((v): Visit => [v[0], v[1]])
       .sort((a, b) => a[0] - b[0])
       .slice(-LIMITS.visits);
-    const created = Math.min(isTime(raw.created, now) ? raw.created : now, visits[0]?.[0] ?? Infinity);
+    const created = Math.min(isTime(raw.created) ? raw.created : now, visits[0]?.[0] ?? Infinity);
     const region = tidy(raw.region, LIMITS.region) || DEFAULT_REGION;
     const at = { x: raw.x, y: raw.y };
     const fits = (p: typeof at): p is { x: number; y: number } =>
-      typeof p.x === 'number' && typeof p.y === 'number' && Math.abs(p.x) < 500 && Math.abs(p.y) < 500 && things.every((t) => Math.hypot(t.x - (p.x as number), t.y - (p.y as number)) >= APART * 0.95);
+      typeof p.x === 'number' && typeof p.y === 'number' && Math.abs(p.x) < FAR && Math.abs(p.y) < FAR && things.every((t) => Math.hypot(t.x - (p.x as number), t.y - (p.y as number)) >= APART * 0.95);
     const spot = fits(at) ? { x: at.x, y: at.y } : findPlace(things, region);
     things.push({ id, name, detail: tidyDetail(raw.detail), region, x: spot.x, y: spot.y, created, visits });
   }
@@ -60,6 +63,8 @@ export interface Merge {
   updated: number;
   /** Left out because the atlas is full. */
   full: number;
+  /** Things worded differently in the other copy. The wording here is kept, and the person is told. */
+  differ: number;
 }
 
 /**
@@ -72,9 +77,11 @@ export function mergeWorlds(mine: World, theirs: World): Merge {
   let added = 0;
   let updated = 0;
   let full = 0;
+  let differ = 0;
   for (const t of theirs.things) {
     const old = byId.get(t.id);
     if (old) {
+      if (old.name !== t.name || old.detail !== t.detail) differ++;
       const known = new Set(old.visits.map((v) => v[0]));
       const fresh = t.visits.filter((v) => !known.has(v[0]));
       if (!fresh.length) continue;
@@ -90,7 +97,30 @@ export function mergeWorlds(mine: World, theirs: World): Merge {
       added++;
     }
   }
-  return { world: { ...mine, title: mine.things.length ? mine.title : theirs.title, things }, added, updated, full };
+  return { world: { ...mine, title: mine.things.length ? mine.title : theirs.title, things }, added, updated, full, differ };
+}
+
+/** Takes one import back out of the atlas as it is now, leaving everything done since. */
+export function unmerge(world: World, before: World, theirs: World): World {
+  const had = new Map(before.things.map((t) => [t.id, new Set(t.visits.map((v) => v[0]))]));
+  const came = new Map(theirs.things.map((t) => [t.id, new Set(t.visits.map((v) => v[0]))]));
+  const things = world.things.flatMap((t) => {
+    const theirVisits = came.get(t.id);
+    if (!theirVisits) return [t];
+    const mine = had.get(t.id);
+    const visits = t.visits.filter(([at]) => !theirVisits.has(at) || mine?.has(at));
+    return mine || visits.length ? [{ ...t, visits, created: before.things.find((q) => q.id === t.id)?.created ?? t.created }] : [];
+  });
+  return { ...world, title: !before.things.length && world.title === theirs.title ? before.title : world.title, things };
+}
+
+/** Puts one thing back where it stood, unless something else stands there by now. */
+export function restore(world: World, t: Thing, index: number): World {
+  if (world.things.some((q) => q.id === t.id) || world.things.length >= LIMITS.things) return world;
+  const clash = world.things.some((p) => Math.hypot(p.x - t.x, p.y - t.y) < APART * 0.95);
+  const things = [...world.things];
+  things.splice(index, 0, clash ? { ...t, ...findPlace(things, t.region) } : t);
+  return { ...world, things };
 }
 
 /** One row of comma-separated values, with the usual double-quote rules. */
@@ -139,7 +169,10 @@ export function readList(text: string, csv = false): Line[] {
   const lines = csv
     ? csvRows(clean).map((r) => ({ name: r[0] ?? '', detail: r.slice(1).filter((c) => c.trim()).join('\n') }))
     : clean.split('\n').filter((l) => l.trim() && !/^#(separator|html|tags|columns|notetype|deck|guid)\b/i.test(l)).map((l) => splitLine(l.trim()));
-  return lines.map((l) => ({ name: tidy(l.name, LIMITS.name), detail: tidyDetail(l.detail) })).filter((l) => l.name);
+  return lines
+    .map((l) => (tidy(l.name, Infinity).length > LIMITS.name ? { name: `${tidy(l.name, LIMITS.name - 1)}…`, detail: `${l.name}\n${l.detail}` } : l)) // too long for the map: the whole of it is kept below
+    .map((l) => ({ name: tidy(l.name, LIMITS.name), detail: tidyDetail(l.detail) }))
+    .filter((l) => l.name);
 }
 
 /** Puts new things on the map. Returns the ones that fitted. */

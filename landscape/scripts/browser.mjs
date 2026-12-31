@@ -180,6 +180,26 @@ const checks = [
     await button(page, 'Undo').click();
     assert.equal((await saved(page)).things[0].name, 'Sam');
   }],
+  ['undo takes back only its own step, and touching the map does not throw away what was typed', {}, async (page) => {
+    await own(page, ['Sam', 'keeps bees']);
+    const names = async () => (await saved(page)).things.map((t) => t.name);
+    await page.evaluate(() => {
+      const paste = new ClipboardEvent('paste', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+      paste.clipboardData.setData('text/plain', 'a = 1\nb = 2');
+      document.querySelector('#name').dispatchEvent(paste);
+    });
+    await page.locator('#name').fill('Later');
+    await page.locator('#name').press('Enter');
+    assert.deepEqual(await names(), ['Sam', 'a', 'b', 'Later']);
+    await button(page, 'Undo').click();
+    assert.deepEqual(await names(), ['Sam', 'Later']);
+    await page.locator('#name').fill('Half typed');
+    await page.mouse.click(1000, 400);
+    assert.equal(await page.locator('#name').inputValue(), 'Half typed');
+    await page.keyboard.press('Escape');
+    await button(page, 'Add something').click();
+    assert.equal(await page.locator('#name').inputValue(), 'Half typed');
+  }],
   ['names from a file are only ever text', {}, async (page) => {
     const evil = '<img src=x onerror="window.hit=1">';
     writeFileSync(join(tmp, 'evil.json'), JSON.stringify({ format: 'memory-landscape', version: 1, title: evil, things: [{ id: 'a', name: evil, detail: evil, region: evil }] }));

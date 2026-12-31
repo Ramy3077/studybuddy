@@ -6,7 +6,7 @@ import { AHEAD_DAYS, DAY, figure, FIRM, lastSeen, planRound, readTrack, recallNo
 import { exampleWorld } from '../world/example.js';
 import { ridges } from '../world/place.js';
 import { Store, type Box } from '../world/store.js';
-import { addThings, ImportError, mergeWorlds, readList, readWorld, tidy, tidyDetail, writeWorld, type Line } from '../world/transfer.js';
+import { addThings, ImportError, mergeWorlds, readList, readWorld, restore, tidy, tidyDetail, unmerge, writeWorld, type Line } from '../world/transfer.js';
 import { DEFAULT_REGION, DEFAULT_TITLE, emptyWorld, LIMITS, type Thing, type World } from '../world/types.js';
 import { ago, count, h, hence, list, saveFile } from './dom.js';
 
@@ -71,6 +71,8 @@ export class App {
   private boxes: [number, number, number, number][] = [];
   private boxesAt = -1000;
   private lastRegion = '';
+  /** What was typed and not yet put on the map, kept if the slip is closed. */
+  private draft = { name: '', detail: '', list: '' };
   private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private hour = Number(new URLSearchParams(location.search).get('hour') ?? NaN);
 
@@ -191,10 +193,11 @@ export class App {
     this.now = Date.now();
   }
   private trackOf(t: Thing): Point[] {
-    const key = `${t.created}:${t.visits.length}:${t.visits.at(-1)?.[0] ?? 0}`;
+    const rs = reviewsOf(t, this.now);
+    const key = `${t.created > this.now ? this.now : t.created}:${rs.length}:${t.visits.length}:${t.visits.at(-1)?.[0] ?? 0}`;
     const hit = this.tracks.get(t.id);
     if (hit?.key === key) return hit.track;
-    const track = recallTrack(reviewsOf(t), this.now, this.now + (AHEAD_DAYS + 2) * DAY);
+    const track = recallTrack(rs, this.now, this.now + (AHEAD_DAYS + 2) * DAY);
     this.tracks.set(t.id, { key, track });
     return track;
   }
@@ -505,7 +508,7 @@ export class App {
       if (e.type !== 'pointerup' || !one || moved > 6) return;
       const p = v.seaAt(e.clientX, e.clientY);
       v.ripple(p.x, p.z, 0.9);
-      if (this.slip && !this.session) this.shut();
+      if (this.slip && !this.session && !this.typed()) this.shut();
     };
     c.addEventListener('pointerup', up);
     c.addEventListener('pointercancel', up);
@@ -671,7 +674,15 @@ export class App {
     else this.actions.querySelector('button')?.focus({ preventScroll: true });
     this.back = null;
   }
+  /** Whether the slip holds words that touching the map would throw away. */
+  private typed() {
+    return [...this.slip!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[type=text], textarea')].some((f) => f.value !== f.defaultValue);
+  }
   private note(text: string, undo?: () => void, stay = false) {
+    if (this.store.failed && !this.example && !stay) {
+      text += ' But this browser would not save it: use “Your copy” to save a file before you close the page.';
+      stay = true;
+    }
     clearTimeout(this.noteTimer);
     this.root.querySelector('.note')?.remove();
     const el = h('div', { class: 'note', role: 'status' }, h('span', {}, text));
@@ -680,9 +691,10 @@ export class App {
     this.root.append(el);
     if (!stay) this.noteTimer = window.setTimeout(() => el.remove(), undo ? 12_000 : 6000);
   }
-  private undoTo(world: World) {
+  /** Takes back one step from the atlas as it is by then, so nothing done since is lost. */
+  private undo(back: (w: World) => World) {
     return () => {
-      this.change(() => world);
+      this.change(back);
       this.adopt();
       if (!this.slip) this.goHome();
     };
@@ -734,7 +746,7 @@ export class App {
     this.offset = 0;
     const at = Date.now();
     const was = recallNow(t, at).mean;
-    this.change((w) => ({ ...w, things: w.things.map((q) => (q.id === t.id ? { ...q, visits: [...q.visits, [Math.max(at, lastSeen(q) + 1), ok]] } : q)) }));
+    this.change((w) => ({ ...w, things: w.things.map((q) => (q.id === t.id ? { ...q, visits: [...q.visits, [Math.max(at, lastSeen(q, at) + 1), ok]] } : q)) }));
     const fresh = this.find(t.id);
     if (!fresh) return this.shut(); // removed in another tab meanwhile
     const e = recallNow(fresh, this.now).mean;
@@ -774,7 +786,7 @@ export class App {
     this.offset = 0;
     this.picked = id;
     const e = this.reading(t)!;
-    const rested = this.now - lastSeen(t) >= REST;
+    const rested = this.now - lastSeen(t, this.now) >= REST;
     const n = t.visits.length;
     const days = (this.now - t.created) / DAY;
     const gone = t.visits.filter(([, ok]) => !ok).length;
@@ -785,7 +797,7 @@ export class App {
       h('p', { class: 'where' }, t.region),
       h('h2', {}, t.name),
       h('p', {}, `If you were asked now, the chance it comes to you is ${words(e.mean)}. ${e.high - e.low > 0.3 ? `That is a rough guess: anywhere from ${words(e.low).replace('about ', '')} to ${words(e.high).replace('about ', '')} would fit.` : ''}`),
-      h('p', { class: 'quiet' }, `Written down ${ago(days)}. ${n ? `Visited ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}${gone ? `, and gone ${gone === 1 ? 'once' : `${gone} times`}` : ''}, last ${ago((this.now - lastSeen(t)) / DAY)}.` : 'Never tested since.'}`),
+      h('p', { class: 'quiet' }, `Written down ${ago(days)}. ${n ? `Visited ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}${gone ? `, and gone ${gone === 1 ? 'once' : `${gone} times`}` : ''}, last ${ago((this.now - lastSeen(t, this.now)) / DAY)}.` : 'Never tested since.'}`),
       !rested && h('p', { class: 'quiet' }, 'You saw it only hours ago, so recalling it now would prove little. Tomorrow is better.'),
       h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'plain', onClick: () => this.openEdit(id) }, 'Change it')),
     );
@@ -813,10 +825,15 @@ export class App {
         { class: 'row' },
         h('button', { type: 'submit', class: 'go' }, 'Save'),
         h('button', { type: 'button', class: 'plain', onClick: () => {
-          const before = this.world;
-          this.change((w) => ({ ...w, things: w.things.filter((q) => q.id !== id) }));
+          let gone = t;
+          let index = 0;
+          this.change((w) => {
+            index = Math.max(0, w.things.findIndex((q) => q.id === id));
+            gone = w.things.find((q) => q.id === id) ?? t;
+            return { ...w, things: w.things.filter((q) => q.id !== id) };
+          });
           this.shut();
-          this.note(`${t.name} is off the map.`, this.undoTo(before));
+          this.note(`${t.name} is off the map.`, this.undo((w) => restore(w, gone, index)));
         } }, 'Take it off the map'),
       ),
     );
@@ -860,11 +877,12 @@ export class App {
     this.offset = 0;
     this.picked = null;
     const first = !this.world.things.length;
-    const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, required: true, 'data-first': true, autocomplete: 'off', placeholder: 'Sam from accounts' });
+    const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, required: true, 'data-first': true, autocomplete: 'off', placeholder: 'Sam from accounts', value: this.draft.name });
     const detail = h('textarea', { id: 'detail', rows: 2, maxlength: LIMITS.detail, placeholder: 'Two girls, Mia and Jo. Keeps bees.' });
+    detail.value = this.draft.detail;
     const form = h(
       'form',
-      {},
+      { onInput: () => Object.assign(this.draft, { name: name.value, detail: detail.value }) },
       h('label', { for: 'name' }, 'Name on the map'),
       name,
       h('label', { for: 'detail' }, 'What should come to mind'),
@@ -890,7 +908,7 @@ export class App {
       const n = tidy(name.value, LIMITS.name);
       if (!n) return name.focus();
       if (!this.addLines([{ name: n, detail: tidyDetail(detail.value) }], region.value)) return;
-      name.value = detail.value = '';
+      name.value = detail.value = this.draft.name = this.draft.detail = '';
       name.focus({ preventScroll: true });
     });
     this.lay('Add something', '', h('h2', {}, first ? 'What would you hate to forget?' : 'Add something'), form);
@@ -900,7 +918,6 @@ export class App {
   }
   /** Puts things on the map and goes to look. Returns how many fitted. */
   private addLines(lines: Line[], region: string): number {
-    const before = this.world;
     let added: Thing[] = [];
     this.change((w) => {
       const r = addThings(w, lines, region, Date.now());
@@ -919,7 +936,7 @@ export class App {
       this.view?.ripple(added[0]!.x, -added[0]!.y, 1.1);
       this.tell(`${added[0]!.name} is on the map. You have only just written it down, so its height is a guess until you come back to it, tomorrow or the day after.`);
     } else this.goHome();
-    if (!this.store.failed && added.length > 1) this.note(`${added.length} things are on the map${added.length < lines.length ? '. The rest did not fit' : ''}.`, this.undoTo(before));
+    if (added.length > 1) this.note(`${added.length} things are on the map${added.length < lines.length ? '. The rest did not fit' : ''}.`, this.undo((w) => ({ ...w, things: w.things.filter((t) => t.visits.length || !added.some((a) => a.id === t.id)) })));
     return added.length;
   }
 
@@ -1001,7 +1018,8 @@ export class App {
     const things = this.world.things.length;
     const out = h('p', { class: 'quiet', role: 'status' });
     const file = h('input', { type: 'file', accept: '.json,.txt,.csv,.tsv,application/json,text/plain,text/csv', class: 'sr', tabindex: -1, 'aria-label': 'Choose a file', onChange: () => file.files?.[0] && void this.bringIn(file.files[0], region.value, out) });
-    const paste = h('textarea', { id: 'paste', rows: 4, placeholder: 'obrigado = thank you\nbom dia = good morning' });
+    const paste = h('textarea', { id: 'paste', rows: 4, placeholder: 'obrigado = thank you\nbom dia = good morning', onInput: () => (this.draft.list = paste.value) });
+    paste.value = this.draft.list;
     const title = h('input', { type: 'text', id: 'title', maxlength: LIMITS.title, value: this.world.title, onChange: () => {
       this.change((w) => ({ ...w, title: tidy(title.value, LIMITS.title) || DEFAULT_TITLE }));
       this.adopt();
@@ -1014,7 +1032,7 @@ export class App {
       h('h2', {}, 'Your copy'),
       h('p', {}, 'Your atlas is kept in this browser, on this device, and nowhere else. If the browser’s data is cleared, it is gone, and Safari clears sites you have not opened for a week. So save a file now and then.'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', disabled: !things, onClick: () => {
-        saveFile(`memory-landscape-${new Date().toISOString().slice(0, 10)}.json`, writeWorld(this.world));
+        saveFile(`memory-landscape-${new Date().toISOString().slice(0, 10)}.json`, writeWorld(this.store.load() ?? this.world)); // another tab may have added to it
         out.textContent = 'Saved to your downloads.';
       } }, 'Save a file'), h('button', { type: 'button', class: 'plain', onClick: () => file.click() }, 'Bring in a file'), file),
       out,
@@ -1026,7 +1044,9 @@ export class App {
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', onClick: () => {
         const lines = readList(paste.value);
         if (!lines.length) return paste.focus();
-        if (this.addLines(lines, region.value)) this.shut();
+        if (!this.addLines(lines, region.value)) return;
+        this.draft.list = '';
+        this.shut();
       } }, 'Put them on the map')),
       h('label', { for: 'title' }, 'Name of the atlas'),
       title,
@@ -1036,7 +1056,6 @@ export class App {
     try {
       if (file.size > 20_000_000) throw new ImportError('That file is too big to be an atlas.');
       const text = await file.text();
-      const before = this.world;
       if (/^\s*[{[]/.test(text)) {
         let data: unknown;
         try {
@@ -1045,8 +1064,10 @@ export class App {
           throw new ImportError('That file is damaged and could not be read.');
         }
         const { world, dropped } = readWorld(data, Date.now());
-        let r = { added: 0, updated: 0, full: 0 };
+        let r = { added: 0, updated: 0, full: 0, differ: 0 };
+        let before = this.world;
         this.change((w) => {
+          before = w;
           const m = mergeWorlds(w, world);
           r = m;
           return m.world;
@@ -1054,7 +1075,7 @@ export class App {
         this.shut();
         const left = dropped + r.full;
         const said = r.added || r.updated ? list([r.added && `${count(r.added, 'thing')} added`, r.updated && `${r.updated} brought up to date`].filter(Boolean) as string[]) : 'Everything in that file was already here';
-        this.note(`${said}.${left ? ` ${count(left, 'entry', 'entries')} could not be used.` : ''}`, this.undoTo(before));
+        this.note(`${said}.${left ? ` ${count(left, 'entry', 'entries')} could not be used.` : ''}${r.differ ? ` ${count(r.differ, 'thing')} ${r.differ === 1 ? 'is' : 'are'} worded differently in that file. The wording here was kept, so do not throw the file away yet.` : ''}`, this.undo((w) => unmerge(w, before, world)));
       } else {
         const lines = readList(text, /\.csv$/i.test(file.name));
         if (!lines.length) throw new ImportError('There was nothing to read in that file.');
