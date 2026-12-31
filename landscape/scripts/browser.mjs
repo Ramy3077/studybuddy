@@ -267,6 +267,18 @@ const checks = [
     await page.waitForTimeout(1500);
     assert.equal(await page.evaluate(() => window.frames_), n);
   }],
+  ['left alone, it stops drawing just as soon when every frame is very late', { reducedMotion: 'no-preference', viewport: { width: 480, height: 320 } }, async (page) => {
+    await page.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (f) => raf((t) => setTimeout(() => f(t + 700), 700)) || 1;
+    });
+    await go(page);
+    await page.keyboard.press('Shift');
+    await page.waitForTimeout(16_000);
+    const n = await page.evaluate(() => window.frames_);
+    await page.waitForTimeout(2500);
+    assert.equal(await page.evaluate(() => window.frames_), n);
+  }],
   ['on a phone nothing is cut off, and everything is big enough to touch', phone, async (page) => {
     await go(page);
     const small = async (where) => {
@@ -291,7 +303,7 @@ const checks = [
 ];
 
 // The two that watch the clock go first, alone; the rest share the machine.
-const queue = checks.filter(([, o]) => !o.viewport || o.hasTouch);
+const queue = checks.filter(([, o]) => o !== film);
 for (const c of checks.filter((q) => !queue.includes(q))) await check(...c);
 await Promise.all(Array.from({ length: 4 }, async () => {
   for (let c; (c = queue.shift()); ) await check(...c);

@@ -301,11 +301,11 @@ export class LandView {
       }
     if (this.alive > 0) {
       this.time += dt * Math.min(1, this.alive / 2.5);
-      this.alive = Math.max(0, this.alive - dt);
+      this.alive = Math.max(0, this.alive - gap / 1000); // by the clock, so a slow device rests as soon as a fast one
       moving = true;
     }
     if (this.rings.length) {
-      this.rings.forEach((r) => (r.age += dt));
+      this.rings.forEach((r) => (r.age += gap / 1000));
       this.rings = this.rings.filter((r) => r.age < 3.2);
       moving = true;
     }
