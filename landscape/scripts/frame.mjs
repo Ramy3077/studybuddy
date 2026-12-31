@@ -51,6 +51,7 @@ async function chromium() {
       page.on('download', () => wrong.push('tried an ordinary download'));
       page.on('console', (m) => /Content Security Policy/.test(m.text()) && wrong.push(m.text()));
       page.setDefaultTimeout(10_000);
+      page.setDefaultNavigationTimeout(45_000); // as in browser.mjs
       await page.goto(home + path);
       const frame = page.frames()[1];
       await frame.waitForLoadState();

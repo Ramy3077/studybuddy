@@ -15,6 +15,7 @@ async function check(name, options, run) {
   const wrong = [];
   const watch = (p) => {
     p.setDefaultTimeout(15_000);
+    p.setDefaultNavigationTimeout(45_000); // a busy shared machine can stall while a page opens; nothing here measures that
     p.on('pageerror', (e) => wrong.push(`page error: ${e.message}`));
     p.on('console', (m) => m.type() === 'error' && wrong.push(`console: ${m.text()}`));
     p.on('request', (r) => /^(file|data|blob):/.test(r.url()) || wrong.push(`request to ${r.url()}`));
