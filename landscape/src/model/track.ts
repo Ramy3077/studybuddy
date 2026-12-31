@@ -1,6 +1,6 @@
 // Asks the memory model the same question at many dates. Nothing here changes the model.
 import type { Thing, Visit } from '../world/types.js';
-import { fitMemory, recallAt, recallIfRevised, type Memory, type Review } from './memory.js';
+import { fitMemory, recallAt, type Memory, type Review } from './memory.js';
 
 export const DAY = 86_400_000;
 /** The forecast looks this far ahead. */
@@ -13,8 +13,10 @@ export const FIRM = 0.675;
 export const REST = DAY / 2;
 /** About two minutes' worth. */
 export const ROUND = 6;
-/** A visit is judged by what it does to recall two weeks from now. */
-const HORIZON = 14 * DAY;
+/** Places in a round kept for what is under water, if there is that much. The rest go to what is still above it. */
+export const SUNK = 4;
+/** How many days ahead a round looks for more than those days can hold. */
+const LOOK_AHEAD = 3;
 /** A very long history is thinned to this many snapshots. */
 const MAX_SNAPSHOTS = 40;
 
@@ -97,38 +99,77 @@ export const recallNow = (t: Thing, at: number): Reading => recallAt(fitMemory(r
 export const lastSeen = (t: Thing, now = Infinity) => happened(t.visits, now).reduce((a, [at]) => Math.max(a, at), Math.min(t.created, now));
 
 export interface Round {
-  /** Worth a visit today, most helpful first, never more than ROUND. */
+  /** What to visit, in order: under water, then wearing down, then what is about to. Never more than ROUND. */
   now: Thing[];
-  /** Worth a visit too, but more than two minutes' worth. */
+  /** How many of `now` are of each kind. They follow each other in this order. */
+  under: number;
+  low: number;
+  early: number;
+  /** Under water or wearing down too, and left for another day. */
   more: number;
+  /** A whole round has been visited in the last twelve hours. Anything in `now` is beyond what a day asks. */
+  done: boolean;
   /** With nothing to visit: the next thing that will want it, and in how many days. */
   next: { thing: Thing; days: number } | null;
 }
 
-/** What is sinking, and which visits help most: the ones that raise expected recall two weeks from now furthest. */
+/**
+ * Which things to visit today. Most of a round goes to what is under water, because that is what a person sees they
+ * have lost, and the rest to what is nearest to going under. If the next days will ask for more than they can hold,
+ * as they do after a long list was written down at once, some of it is visited early.
+ */
 export function planRound(things: Thing[], now: number): Round {
-  const due: { t: Thing; gain: number }[] = [];
-  const later: { m: Memory; t: Thing }[] = [];
-  for (const t of things) {
+  const all = things.map((t) => {
     const m = fitMemory(reviewsOf(t, now), now);
-    if (now - lastSeen(t, now) >= REST && recallAt(m, now).mean < FIRM) due.push({ t, gain: recallIfRevised(m, now, now + HORIZON) - recallAt(m, now + HORIZON).mean });
-    else later.push({ m, t });
+    const seen = lastSeen(t, now);
+    return { t, m, seen, p: recallAt(m, now).mean, rested: now - seen >= REST };
+  });
+  type Item = (typeof all)[number];
+  const lowest = (a: Item, b: Item) => a.p - b.p || a.t.created - b.t.created;
+  const due = all.filter((x) => x.rested && x.p < FIRM);
+  // Longest unseen first, so that each of them gets its turn however many there are.
+  const under = due.filter((x) => x.p < SEA).sort((a, b) => a.seen - b.seen || lowest(a, b));
+  const low = due.filter((x) => x.p >= SEA).sort(lowest);
+
+  const visited = all.filter((x) => x.t.visits.length && !x.rested).length;
+  const done = visited >= ROUND;
+  const room = done ? ROUND : ROUND - visited;
+  const nUnder = Math.min(under.length, Math.max(Math.ceil((room * SUNK) / ROUND), room - low.length));
+  const nLow = Math.min(low.length, room - nUnder);
+
+  // Room to spare means everything due is in the round already. What the coming days cannot hold is brought into it.
+  let early: Item[] = [];
+  const spare = done ? 0 : room - nUnder - nLow;
+  if (spare && all.length > ROUND) {
+    const dry = all.filter((x) => !due.includes(x));
+    const falls = (x: Item, d: number) => recallAt(x.m, now + d * DAY).mean < FIRM;
+    let excess = 0;
+    for (let d = 1; d <= LOOK_AHEAD; d++) excess = Math.max(excess, dry.filter((x) => falls(x, d)).length - ROUND * d);
+    if (excess) early = dry.filter((x) => x.rested && falls(x, LOOK_AHEAD)).sort(lowest).slice(0, Math.min(spare, excess));
   }
-  due.sort((a, b) => b.gain - a.gain || a.t.created - b.t.created || (a.t.id < b.t.id ? -1 : 1));
+
   let next: Round['next'] = null;
   if (!due.length) {
-    for (const { m, t } of later) {
+    for (const { m, t, seen } of all) {
       const cap = next ? next.days : 365;
       for (let d = 1; d < cap; d++) {
         const at = now + d * DAY;
-        if (at - lastSeen(t, now) >= REST && recallAt(m, at).mean < FIRM) {
+        if (at - seen >= REST && recallAt(m, at).mean < FIRM) {
           next = { thing: t, days: d };
           break;
         }
       }
     }
   }
-  return { now: due.slice(0, ROUND).map((d) => d.t), more: Math.max(0, due.length - ROUND), next };
+  const picked = [...under.slice(0, nUnder), ...low.slice(0, nLow), ...early];
+  return { now: picked.map((x) => x.t), under: nUnder, low: nLow, early: early.length, more: due.length - nUnder - nLow, done, next };
+}
+
+/** What the button says: how many of what, and nothing it will not do. */
+export function invitation(r: Pick<Round, 'under' | 'low' | 'early'>): string {
+  const kinds: [number, string][] = [[r.under, 'under water'], [r.low, 'wearing down'], [r.early, r.low ? 'about to' : 'about to wear down']];
+  const said = kinds.filter(([n]) => n).map(([n, what]) => `${n === 1 ? 'one' : n} ${what}`);
+  return `Visit ${said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`}`;
 }
 
 /** The figure as it is said everywhere: to the nearest 5, and never claiming certainty at either end. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fitMemory, recallAt, recallIfRevised, type Review } from '../src/model/memory.js';
-import { DAY, figure, FIRM, planRound, readTrack, recallNow, recallTrack, REST, reviewsOf, ROUND, SEA, words } from '../src/model/track.js';
+import { DAY, figure, FIRM, invitation, planRound, readTrack, recallNow, recallTrack, REST, reviewsOf, ROUND, SEA, SUNK, words } from '../src/model/track.js';
 import { exampleWorld } from '../src/world/example.js';
 import type { Thing, Visit } from '../src/world/types.js';
 import golden from './model.golden.json';
@@ -81,19 +81,75 @@ describe('recall through time', () => {
 
 describe('what to visit', () => {
   const things = exampleWorld(NOW).things;
-  it('picks only what is below the firm line and rested, at most a round of it, most helpful first', () => {
+  const at = (t: Thing, now = NOW) => recallNow(t, now).mean;
+  it('takes you to what is under water first, then to what is nearest to it', () => {
     const plan = planRound(things, NOW);
+    const under = things.filter((t) => at(t) < SEA);
+    expect(under.length).toBeGreaterThan(1);
+    expect(plan.now.slice(0, plan.under).every((t) => at(t) < SEA)).toBe(true);
+    const low = plan.now.slice(plan.under, plan.under + plan.low).map((t) => at(t));
+    expect(low.length).toBeGreaterThan(1);
+    expect(low).toEqual([...low].sort((a, b) => a - b));
+    expect(low.every((p) => p >= SEA && p < FIRM)).toBe(true);
     expect(plan.now.length).toBeLessThanOrEqual(ROUND);
-    const gain = (t: Thing) => {
-      const m = fitMemory(reviewsOf(t), NOW);
-      return recallIfRevised(m, NOW, NOW + 14 * DAY) - recallAt(m, NOW + 14 * DAY).mean;
-    };
-    plan.now.forEach((t, i) => {
-      expect(recallNow(t, NOW).mean).toBeLessThan(FIRM);
-      if (i) expect(gain(t)).toBeLessThanOrEqual(gain(plan.now[i - 1]!) + 1e-9);
-    });
-    const due = things.filter((t) => recallNow(t, NOW).mean < FIRM).length;
-    expect(plan.now.length + plan.more).toBe(due);
+    expect(plan.under + plan.low + plan.more).toBe(things.filter((t) => at(t) < FIRM).length);
+  });
+  it('mixes the two when there is plenty of both, and fills up from either when there is not', () => {
+    const sunk = Array.from({ length: 9 }, (_, i) => thing(60 + i));
+    const low = Array.from({ length: 9 }, (_, i) => thing(4 + i / 10));
+    const kinds = (ts: Thing[]) => (({ under, low, early, more }) => ({ under, low, early, more }))(planRound(ts, NOW));
+    expect(kinds([...low, ...sunk])).toEqual({ under: SUNK, low: ROUND - SUNK, early: 0, more: 12 });
+    expect(kinds(sunk)).toEqual({ under: ROUND, low: 0, early: 0, more: 3 });
+    expect(kinds([...low, ...sunk.slice(0, 1)])).toEqual({ under: 1, low: ROUND - 1, early: 0, more: 4 });
+  });
+  it('gives every sunk thing its turn, however hopeless', () => {
+    let world = Array.from({ length: 15 }, (_, i) => thing(80 + i / 10, [40, 0], [20, 0]));
+    const met = new Set<string>();
+    for (let d = 0; d < 4; d++) {
+      const now = NOW + d * DAY;
+      const ids = new Set(planRound(world, now).now.map((t) => t.id));
+      ids.forEach((id) => met.add(id));
+      world = world.map((t) => (ids.has(t.id) ? { ...t, visits: [...t.visits, [now, 0] as Visit] } : t));
+    }
+    expect(met.size).toBe(15);
+  });
+  it('spreads the first visits to a long list over days instead of letting all of it fall due at once', () => {
+    let world = Array.from({ length: 20 }, () => thing(0));
+    expect(planRound(world, NOW).now).toEqual([]);
+    const plan = planRound(world, NOW + DAY);
+    expect([plan.under, plan.low, plan.early]).toEqual([0, 0, ROUND]);
+    expect(plan.now).toEqual(world.slice(0, ROUND)); // in the order they were written down
+    expect(planRound(world.slice(0, 5), NOW + DAY).now).toEqual([]); // a few can wait until they need it
+    world = world.map((t, i) => (i < ROUND ? { ...t, visits: [[NOW + DAY, 1]] as Visit[] } : t));
+    expect(planRound(world, NOW + DAY)).toMatchObject({ done: true, now: [] }); // and that was the day's round
+  });
+  it('a day asks for one round: after part of it only the rest, after all of it nothing pressing', () => {
+    const world = Array.from({ length: 20 }, () => thing(30));
+    const after = (n: number) => planRound(world.map((t, i) => (i < n ? { ...t, visits: [[NOW, 1]] as Visit[] } : t)), NOW + 60_000);
+    expect([after(0).now.length, after(0).done]).toEqual([ROUND, false]);
+    expect([after(4).now.length, after(4).done]).toEqual([ROUND - 4, false]);
+    expect([after(6).now.length, after(6).done]).toEqual([ROUND, true]); // more is there for whoever wants it
+  });
+  it('two weeks with 20 things and four days away: what has sunk is always offered, and little sinks', () => {
+    let world = Array.from({ length: 20 }, () => thing(0));
+    let missed = 0;
+    let sunkAfter = 0;
+    for (let d = 1; d <= 14; d++) {
+      const now = NOW + d * DAY;
+      const plan = planRound(world, now);
+      if (d < 6 || d > 9) {
+        expect(plan.under).toBeGreaterThanOrEqual(Math.min(SUNK, world.filter((t) => at(t, now) < SEA).length));
+        plan.now.forEach((t) => {
+          const i = world.findIndex((q) => q.id === t.id);
+          const hard = i % 3 === 1 && now - Math.max(t.created, ...t.visits.map((v) => v[0])) >= 2 * DAY; // six of them never stick
+          if (hard) missed++;
+          world[i] = { ...t, visits: [...t.visits, [now, hard ? 0 : 1]] };
+        });
+      }
+      if (d >= 10) sunkAfter += world.filter((t) => at(t, now) < SEA).length;
+    }
+    expect(missed).toBeGreaterThan(6);
+    expect(sunkAfter).toBe(0);
   });
   it('leaves alone what was seen in the last twelve hours, so a round can be finished', () => {
     const missed = thing(30, [20, 0], [REST / DAY / 2, 0]);
@@ -108,10 +164,22 @@ describe('what to visit', () => {
     }
     expect(planRound(world, NOW).now).toEqual([]);
   });
-  it('copes with an empty atlas', () => expect(planRound([], NOW)).toEqual({ now: [], more: 0, next: null }));
+  it('copes with an empty atlas', () => expect(planRound([], NOW)).toEqual({ now: [], under: 0, low: 0, early: 0, more: 0, done: false, next: null }));
 });
 
 describe('how a figure is said', () => {
+  it('the button names exactly what it will do', () => {
+    const say = (under: number, low: number, early: number) => invitation({ under, low, early });
+    expect([say(6, 0, 0), say(4, 2, 0), say(1, 0, 0), say(0, 1, 5), say(0, 0, 6), say(1, 2, 3), say(2, 0, 4)]).toEqual([
+      'Visit 6 under water',
+      'Visit 4 under water and 2 wearing down',
+      'Visit one under water',
+      'Visit one wearing down and 5 about to',
+      'Visit 6 about to wear down',
+      'Visit one under water, 2 wearing down and 3 about to',
+      'Visit 2 under water and 4 about to wear down',
+    ]);
+  });
   it('turns to 40 at the sea and to 70 at the firm line, and never claims certainty', () => {
     expect([figure(SEA - 0.001), figure(SEA + 0.001), figure(FIRM - 0.001), figure(FIRM + 0.001)]).toEqual(['35', '40', '65', '70']);
     expect([figure(0), figure(1), words(0), words(1), words(0.5)]).toEqual(['<10', '>90', 'under 10%', 'over 90%', 'about 50%']);

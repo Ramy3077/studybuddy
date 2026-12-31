@@ -3,6 +3,7 @@ import { elevation, LandField } from '../src/land/field.js';
 import { strain } from '../src/land/view.js';
 import { APART, findPlace, ridges } from '../src/world/place.js';
 import { exampleWorld } from '../src/world/example.js';
+import { LIMITS } from '../src/world/types.js';
 
 type P = { x: number; y: number; region: string };
 const grow = (regions: string[]): P[] => regions.reduce<P[]>((all, region) => [...all, { region, ...findPlace(all, region) }], []);
@@ -21,6 +22,15 @@ describe('where things stand', () => {
   it('keeps a region together', () => {
     const one = grow(Array.from({ length: 30 }, () => 'same'));
     expect(ridges(one)).toHaveLength(29);
+  });
+  it('keeps a long list on one island, whole and in reach', () => {
+    const one = grow(Array.from({ length: 300 }, () => 'same'));
+    expect(ridges(one)).toHaveLength(299);
+    expect(Math.max(...one.map((p) => gap(p, one[0]!)))).toBeLessThan(10);
+  });
+  it('a full atlas of long lists stays a few whole islands', () => {
+    const many = grow(Array.from({ length: LIMITS.things }, (_, i) => `r${Math.floor(i / 100)}`));
+    expect(ridges(many)).toHaveLength(LIMITS.things - LIMITS.things / 100);
   });
   it('places a very big atlas quickly', () => {
     const t0 = performance.now();

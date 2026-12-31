@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DAMAGED, KEY, Store, type Box } from '../src/world/store.js';
 import { recallNow } from '../src/model/track.js';
-import { addThings, ImportError, mergeWorlds, readList, readWorld, restore, unmerge, writeWorld } from '../src/world/transfer.js';
+import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, unmerge, writeWorld } from '../src/world/transfer.js';
 import { emptyWorld, FORMAT, LIMITS, type World } from '../src/world/types.js';
 
 const NOW = Date.UTC(2027, 0, 10, 12);
@@ -170,6 +170,20 @@ describe('bringing in a list', () => {
 });
 
 describe('nothing a person did is lost', () => {
+  it('moving a thing to another island keeps everything known about it, and moves nothing else', () => {
+    let w = addThings(world('a', 'b', 'c'), [{ name: 'd', detail: '' }], 'Work', NOW).world;
+    w = { ...w, things: w.things.map((t) => (t.name === 'b' ? { ...t, visits: [[NOW, 1]], created: NOW - DAY } : t)) };
+    const { x, y, region, ...kept } = w.things[1]!;
+    const moved = moveThing(w, kept.id, ' work ');
+    const b = moved.things.at(-1)!;
+    expect(b).toMatchObject({ ...kept, region: 'Work' });
+    expect([b.x, b.y]).not.toEqual([x, y]);
+    const d = w.things[3]!;
+    expect(Math.hypot(b.x - d.x, b.y - d.y)).toBeLessThan(1.12); // beside what is already there
+    expect(moved.things.slice(0, 3)).toEqual(w.things.filter((t) => t.id !== kept.id));
+    expect(moveThing(w, kept.id, region)).toBe(w);
+    expect(moveThing(w, 'nobody', 'Work')).toBe(w);
+  });
   it('a clock that jumps back hides later visits but never deletes them', () => {
     const box = new FakeBox();
     open(box).update((w) => {

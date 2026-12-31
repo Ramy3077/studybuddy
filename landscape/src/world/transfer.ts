@@ -175,12 +175,26 @@ export function readList(text: string, csv = false): Line[] {
     .filter((l) => l.name);
 }
 
+/** The island as it is already written, if there is one: "Work" and "work" are the same. */
+const islandFor = (things: Thing[], typed: string) => {
+  const name = tidy(typed, LIMITS.region) || DEFAULT_REGION;
+  return things.find((t) => t.region.toLowerCase() === name.toLowerCase())?.region ?? name;
+};
+
+/** Puts one thing on another island, with everything known about it. It becomes that island's newest, so that a ridge joins it. */
+export function moveThing(world: World, id: string, region: string): World {
+  const t = world.things.find((q) => q.id === id);
+  const rest = world.things.filter((q) => q.id !== id);
+  const where = islandFor(rest, region);
+  if (!t || t.region === where) return world;
+  return { ...world, things: [...rest, { ...t, region: where, ...findPlace(rest, where) }] };
+}
+
 /** Puts new things on the map. Returns the ones that fitted. */
 export function addThings(world: World, lines: Line[], region: string, now: number): { world: World; added: Thing[] } {
   const things = [...world.things];
   const added: Thing[] = [];
-  const typed = tidy(region, LIMITS.region) || DEFAULT_REGION;
-  const where = things.find((t) => t.region.toLowerCase() === typed.toLowerCase())?.region ?? typed; // "Work" and "work" are one island
+  const where = islandFor(things, region);
   for (const l of lines) {
     if (things.length >= LIMITS.things) break;
     const t: Thing = { id: newId(), name: l.name, detail: l.detail, region: where, ...findPlace(things, where), created: now, visits: [] };

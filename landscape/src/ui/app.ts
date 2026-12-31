@@ -2,11 +2,11 @@
 import { elevation, LandField, NOTHING, type Ridge } from '../land/field.js';
 import { lightAt } from '../land/light.js';
 import { LandView } from '../land/view.js';
-import { AHEAD_DAYS, DAY, figure, FIRM, lastSeen, planRound, readTrack, recallNow, recallTrack, REST, reviewsOf, SEA, words, type Point, type Reading, type Round } from '../model/track.js';
+import { AHEAD_DAYS, DAY, figure, FIRM, invitation, lastSeen, planRound, readTrack, recallNow, recallTrack, REST, reviewsOf, SEA, words, type Point, type Reading, type Round } from '../model/track.js';
 import { exampleWorld } from '../world/example.js';
 import { ridges } from '../world/place.js';
 import { Store, type Box } from '../world/store.js';
-import { addThings, ImportError, mergeWorlds, readList, readWorld, restore, tidy, tidyDetail, unmerge, writeWorld, type Line } from '../world/transfer.js';
+import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, tidy, tidyDetail, unmerge, writeWorld, type Line } from '../world/transfer.js';
 import { DEFAULT_REGION, DEFAULT_TITLE, emptyWorld, LIMITS, type Thing, type World } from '../world/types.js';
 import { ago, count, h, hence, list, saveFile } from './dom.js';
 
@@ -46,7 +46,7 @@ export class App {
   private world: World;
   private now = Date.now();
   private tracks = new Map<string, { key: string; track: Point[] }>();
-  private round: Round = { now: [], more: 0, next: null };
+  private round: Round = planRound([], 0);
   /** Days from today shown on the map. */
   private offset = 0;
   private view: LandView | null = null;
@@ -271,20 +271,24 @@ export class App {
     const low = vals.filter((e) => levelOf(e) === 'low').length;
     const parts = [under && `${under} ${under === 1 ? 'has' : 'have'} gone under`, low && `${low} ${low === 1 ? 'is' : 'are'} wearing down`].filter(Boolean) as string[];
     const head = `${count(n, 'thing')} kept. `;
-    if (parts.length) return `${head}${parts.join(' and ')}.${this.round.now.length ? '' : ' You have just seen them, so let them rest until tomorrow.'}`;
-    const next = this.round.next;
+    const { now, more, done, early, next } = this.round;
+    if (parts.length) {
+      const calm = !now.length ? 'You have just seen them, so let them rest until tomorrow.' : done ? 'You have done today’s round, so the rest can wait.' : more ? `${count(now.length, 'visit')} today ${now.length === 1 ? 'is' : 'are'} enough. The rest can wait.` : '';
+      return `${head}${parts.join(' and ')}.${calm && ` ${calm}`}`;
+    }
+    if (early) return `${head}All on firm ground, but many will wear down at once, so a few are worth visiting early.`;
     return `${n === 1 ? 'One thing kept, on firm ground.' : `${head}All on firm ground.`}${next ? ` ${next.thing.name} will want a visit ${hence(next.days)}.` : ''}`;
   }
 
   private buildActions() {
-    const due = this.round.now.length;
-    const visit = due ? h('button', { type: 'button', class: this.example ? 'plain' : 'go', onClick: () => this.startRound() }, this.example ? 'Try visiting one' : `Visit ${due === 1 ? 'the one' : `${due} that are`} sinking`) : null;
+    const due = this.round.now.length && !this.round.done; // after a day's round there is no hurry about the rest
+    const visit = this.round.now.length ? h('button', { type: 'button', class: due && !this.example ? 'go' : 'plain', onClick: () => this.startRound() }, this.example ? 'Try visiting one' : invitation(this.round)) : null;
     const own = this.store.load();
     const add = this.example
       ? h('button', { type: 'button', class: 'go', onClick: () => this.startOwn() }, own?.things.length ? 'Back to your own' : 'Start your own')
       : h('button', { type: 'button', class: due ? 'plain' : 'go', onClick: () => this.openAdd() }, this.world.things.length ? 'Add something' : 'Write down the first');
     const samples = !this.example && !this.world.things.length ? h('button', { type: 'button', class: 'plain', onClick: () => this.showExample() }, 'See the example') : null;
-    this.actions.replaceChildren(...(this.example ? [add, visit] : [visit, add, samples]).filter((b) => b !== null));
+    this.actions.replaceChildren(...(this.example ? [add, visit] : due ? [visit, add] : [add, visit, samples]).filter((b) => b !== null));
   }
 
   /* ============================ time ============================ */
@@ -702,7 +706,7 @@ export class App {
 
   /* ---- visiting ---- */
   private startRound() {
-    const ids = this.round.now.map((t) => t.id);
+    const ids = this.round.now.slice(0, this.example ? 1 : undefined).map((t) => t.id);
     if (!ids.length) return;
     this.visit({ ids, at: 0, had: 0, round: true });
   }
@@ -816,9 +820,9 @@ export class App {
     const t = this.find(id);
     if (!t) return;
     const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, value: t.name, required: true });
-    const detail = h('textarea', { id: 'detail', rows: 3, maxlength: LIMITS.detail });
-    detail.value = t.detail;
-    const form = h('form', {}, h('label', { for: 'name' }, 'Name on the map'), name, h('label', { for: 'detail' }, 'What should come to mind'), detail);
+    const detail = h('textarea', { id: 'detail', rows: 3, maxlength: LIMITS.detail }, t.detail);
+    const form = h('form', {}, h('label', { for: 'name' }, 'Name on the map'), name, h('label', { for: 'detail' }, 'What should come to mind'), detail, ...this.regionField(t.region));
+    const region = form.querySelector<HTMLInputElement>('#region')!;
     form.append(
       h(
         'div',
@@ -841,7 +845,7 @@ export class App {
       ev.preventDefault();
       const n = tidy(name.value, LIMITS.name);
       if (!n) return name.focus();
-      this.change((w) => ({ ...w, things: w.things.map((q) => (q.id === id ? { ...q, name: n, detail: tidyDetail(detail.value) } : q)) }));
+      this.change((w) => moveThing({ ...w, things: w.things.map((q) => (q.id === id ? { ...q, name: n, detail: tidyDetail(detail.value) } : q)) }, id, tidy(region.value, LIMITS.region) || t.region));
       this.adopt();
       this.openThing(id);
     });

@@ -25,9 +25,27 @@ These are judgement calls, not values fitted to data: half-lives start around 14
 | A visit is given as free recall (a guess chance of 0) | You say what you remember before you look. There is nothing to guess from |
 | The sea is at 37.5%, the firm line at 67.5% | Where the rounded figure turns to 40 and to 70 |
 | A thing is worth a visit below the firm line, unless you saw it in the last 12 hours | Recalling again at once proves little |
-| Visits are ordered by how much one would raise expected recall two weeks from now, six to a round | About two minutes. It is not always the lowest first |
+| Six visits are a day's round; half-done, the rest of it is offered, and once done nothing presses | About two minutes. A backlog after some days away is met six at a time |
 | A visit dated later than now is kept but not counted until then | It means a clock was wrong. Deleting it would lose what you did |
 | After a miss the land still rises | You have just read it again. The screen says so, and says it will wear down quickly |
+
+## Which things a visit goes to
+
+The button says how many of each kind, and the round takes them in this order:
+
+1. **Under water**: four of the six places, or more if little is wearing down. It is what you can see you have lost. The one you
+   have not looked at for longest goes first, so each gets its turn however many there are.
+2. **Wearing down**: the other places, the lowest first, because it is the next to go under. If little is under water, these fill the round.
+3. **About to wear down**: only if the next three days would ask for more than six a day. A list written down at once would all
+   fall due on its second day; this starts a day early, six at a time.
+
+Until this changed, visits went where they raised expected recall two weeks from now the most. A thing you missed gains least by
+that measure, so what had sunk was hardly ever offered. Over a simulated two weeks of 20 things with four days away, averaged over
+40 invented memories, the new order leaves far less under water, for about the same recall a week later. It has a price: in a run where
+six things never stick, recall a week later came out at 53% instead of 58%, because visits go to those six rather than to what holds
+easily, and the first round after some days away can be mostly misses.
+
+The order only chooses what to ask; the memory model is the same.
 
 ## What each thing on the map means
 

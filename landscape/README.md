@@ -22,7 +22,8 @@ save a copy first and bring it in at the new place.
 ## Two minutes a day
 
 1. The line under the title says what has gone under and what is wearing down.
-2. **Visit** takes you to the ones where a visit helps most, six at most. Say what you remember, then look, then say whether you had it.
+2. **Visit** takes you to what is under water and what is nearest to it, six at most, and the button says how many of each. Say what you
+   remember, then look, then say whether you had it. After six the rest can wait, also when you have been away.
 3. The land rises to its new height. The dashed line is where the coast was.
 
 **Add something** takes a name and a line. You can also paste a whole list into the name field, one thing to a line.
@@ -40,7 +41,8 @@ It is in this browser's local storage and nowhere else; the page makes no reques
 in. Bringing one in only ever adds: the same thing in both copies ends up with the visits of both, so that is also how to use
 two devices. Browsers can clear storage (Safari does after a week without a visit), so save a file now and then.
 
-Lists can be `.txt` (`name = what to remember`; tabs, dashes and colons also work) or `.csv`. An atlas holds up to 1000 things.
+Lists can be `.txt` (`name = what to remember`; tabs, dashes and colons also work) or `.csv`. An atlas holds up to 500 things. Six visits a day keep far fewer than that above
+water, so start with what matters. **Change it** renames a thing or moves it to another island; its visits go with it.
 
 ## For whoever works on it
 

@@ -25,7 +25,7 @@ export interface World {
   things: Thing[];
 }
 
-export const LIMITS = { name: 120, detail: 2000, region: 60, title: 60, things: 1000, visits: 5000 } as const;
+export const LIMITS = { name: 120, detail: 2000, region: 60, title: 60, things: 500, visits: 5000 } as const;
 export const DEFAULT_TITLE = 'My atlas';
 export const DEFAULT_REGION = 'Odds and ends';
 
