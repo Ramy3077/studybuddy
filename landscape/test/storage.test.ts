@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DAMAGED, KEY, Store, type Box } from '../src/world/store.js';
-import { addThings, ImportError, mergeWorlds, readList, readWorld, writeWorld } from '../src/world/transfer.js';
+import { recallNow } from '../src/model/track.js';
+import { addThings, ImportError, mergeWorlds, readList, readWorld, restore, unmerge, writeWorld } from '../src/world/transfer.js';
 import { emptyWorld, FORMAT, LIMITS, type World } from '../src/world/types.js';
 
 const NOW = Date.UTC(2027, 0, 10, 12);
@@ -133,9 +134,9 @@ describe('saving a file and bringing it back', () => {
     const [a, b] = w.things as [World['things'][0], World['things'][0]];
     expect(a.name).toHaveLength(LIMITS.name);
     expect(a.detail).toBe('');
-    expect(a.visits).toEqual([[NOW - 2 * DAY, 0], [NOW - DAY, 1]]);
+    expect(a.visits).toEqual([[NOW - 2 * DAY, 0], [NOW - DAY, 1], [NOW + 9 * DAY, 1]]); // a wrong clock, not a wrong visit: kept, and the model waits for it
     expect(a.created).toBe(NOW - 2 * DAY);
-    expect(Number.isFinite(a.x) && Math.abs(a.y) < 500).toBe(true);
+    expect(Number.isFinite(a.x) && Math.abs(a.y) < 60).toBe(true);
     expect(b.name).toBe('<b>bold</b>'); // kept as text; the screen never treats it as anything else
     expect(b.id).toMatch(/^[a-z0-9]+$/);
     expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(0.6);
@@ -165,5 +166,58 @@ describe('bringing in a list', () => {
   it('puts "Work" and "work" on one island', () => {
     const w = add('b', ' work ')(add('a', 'Work')(emptyWorld()));
     expect(new Set(w.things.map((t) => t.region))).toEqual(new Set(['Work']));
+  });
+});
+
+describe('nothing a person did is lost', () => {
+  it('a clock that jumps back hides later visits but never deletes them', () => {
+    const box = new FakeBox();
+    open(box).update((w) => {
+      const next = add('Ada')(w);
+      next.things[0]!.visits.push([NOW - 5 * DAY, 1], [NOW - DAY, 1]);
+      return next;
+    });
+    const wrong = new Store(box, () => NOW - 400 * DAY); // a flat battery, say
+    expect(recallNow(wrong.load()!.things[0]!, NOW - 400 * DAY).mean).toBeCloseTo(recallNow(world('x').things[0]!, NOW).mean, 6);
+    wrong.update((w) => ({ ...w, title: 'Changed meanwhile' }));
+    expect(open(box).load()!.things[0]!.visits).toEqual([[NOW - 5 * DAY, 1], [NOW - DAY, 1]]);
+  });
+  it('a tab that could not save takes in what another tab saved before it writes again', () => {
+    const box = new FakeBox();
+    const [a, b] = [open(box), open(box)];
+    a.update(add('one'));
+    a.update(add('two'));
+    b.load();
+    box.room = 0;
+    a.update((w) => ({ ...add('while full')(w), things: add('while full')(w).things.filter((t) => t.name !== 'two') }));
+    expect(a.failed).toBe(true);
+    box.room = Infinity;
+    b.update(add('other tab'));
+    a.update(add('later'));
+    expect(a.failed).toBe(false);
+    expect(open(box).load()!.things.map((t) => t.name).sort()).toEqual(['later', 'one', 'other tab', 'while full']); // and what this tab removed stays removed
+  });
+  it('taking back an import or a removal leaves everything done since', () => {
+    const before = world('mine', 'both');
+    const theirs: World = { ...world('new'), things: [...world('new').things, { ...before.things[1]!, visits: [[NOW - DAY, 1]] }] };
+    let w = add('since')(mergeWorlds(before, theirs).world);
+    w = { ...w, things: w.things.map((t) => (t.name === 'both' ? { ...t, visits: [...t.visits, [NOW, 0]] } : t)) };
+    const back = unmerge(w, before, theirs);
+    expect(back.things.map((t) => [t.name, t.visits])).toEqual([['mine', []], ['both', [[NOW, 0]]], ['since', []]]);
+    const [first, ...rest] = before.things;
+    const again = restore(add('since')({ ...before, things: rest }), first!, 0);
+    expect(again.things.map((t) => t.name)).toEqual(['mine', 'both', 'since']);
+    expect(restore(again, first!, 0)).toBe(again);
+  });
+  it('says when the other copy is worded differently, and keeps this one', () => {
+    const w = world('Ada');
+    const m = mergeWorlds(w, { ...w, things: [{ ...w.things[0]!, detail: 'changed on the phone' }] });
+    expect([m.differ, m.world.things[0]!.detail]).toEqual([1, 'about Ada']);
+  });
+  it('a line too long for the map keeps all its words', () => {
+    const line = 'word '.repeat(60).trim();
+    const [l] = readList(line);
+    expect(l!.name.length).toBeLessThanOrEqual(LIMITS.name);
+    expect(l!.detail).toBe(line);
   });
 });

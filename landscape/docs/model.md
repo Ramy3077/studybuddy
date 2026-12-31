@@ -26,6 +26,7 @@ These are judgement calls, not values fitted to data: half-lives start around 14
 | The sea is at 37.5%, the firm line at 67.5% | Where the rounded figure turns to 40 and to 70 |
 | A thing is worth a visit below the firm line, unless you saw it in the last 12 hours | Recalling again at once proves little |
 | Visits are ordered by how much one would raise expected recall two weeks from now, six to a round | About two minutes. It is not always the lowest first |
+| A visit dated later than now is kept but not counted until then | It means a clock was wrong. Deleting it would lose what you did |
 | After a miss the land still rises | You have just read it again. The screen says so, and says it will wear down quickly |
 
 ## What each thing on the map means
