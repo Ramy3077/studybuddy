@@ -65,7 +65,7 @@ The order only chooses what to ask; the memory model is the same.
 | Magenta mark | Below 70: worth a visit |
 | Italic name and a cross | Under water. Italics for water and a cross for a sunken rock are chart conventions |
 | Pale ground, broken coast | The 80% range is wide: little to go on |
-| Dashed magenta line | The coast being compared with: today's when you look ahead, the old one after a visit |
+| Dashed magenta outline (a thin whole one from far off) | The coast being compared with: today's when you look ahead, the old one after a visit |
 
 Texture, waves, light and how near islands are to each other carry no information. The texture may cut into a slope but never
 raises land and never touches a summit; tests hold it to that.

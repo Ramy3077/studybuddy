@@ -65,6 +65,8 @@ export interface Merge {
   full: number;
   /** Things worded differently in the other copy. The wording here is kept, and the person is told. */
   differ: number;
+  /** Things that stand on another island in the other copy. They stay where they are here, and the person is told. */
+  elsewhere: { name: string; here: string; there: string }[];
 }
 
 /**
@@ -78,10 +80,12 @@ export function mergeWorlds(mine: World, theirs: World): Merge {
   let updated = 0;
   let full = 0;
   let differ = 0;
+  const elsewhere: Merge['elsewhere'] = [];
   for (const t of theirs.things) {
     const old = byId.get(t.id);
     if (old) {
       if (old.name !== t.name || old.detail !== t.detail) differ++;
+      if (old.region.toLowerCase() !== t.region.toLowerCase()) elsewhere.push({ name: old.name, here: old.region, there: t.region });
       const known = new Set(old.visits.map((v) => v[0]));
       const fresh = t.visits.filter((v) => !known.has(v[0]));
       if (!fresh.length) continue;
@@ -97,7 +101,7 @@ export function mergeWorlds(mine: World, theirs: World): Merge {
       added++;
     }
   }
-  return { world: { ...mine, title: mine.things.length ? mine.title : theirs.title, things }, added, updated, full, differ };
+  return { world: { ...mine, title: mine.things.length ? mine.title : theirs.title, things }, added, updated, full, differ, elsewhere };
 }
 
 /** Takes one import back out of the atlas as it is now, leaving everything done since. */
@@ -112,6 +116,20 @@ export function unmerge(world: World, before: World, theirs: World): World {
     return mine || visits.length ? [{ ...t, visits, created: before.things.find((q) => q.id === t.id)?.created ?? t.created }] : [];
   });
   return { ...world, title: !before.things.length && world.title === theirs.title ? before.title : world.title, things };
+}
+
+/** What bringing in another copy did, and what of it was not taken over, in words. */
+export function told(r: Merge, unusable: number): string {
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  const did = [r.added && `${n(r.added, 'thing')} added`, r.updated && `${r.updated} brought up to date`].filter(Boolean).join(' and ');
+  const said = [did || (r.differ || r.elsewhere.length ? 'Nothing new in that copy, but it is not the same as this one' : 'Everything in that copy was already here')];
+  const left = unusable + r.full;
+  if (left) said.push(`${n(left, 'entry', 'entries')} could not be used`);
+  const [one] = r.elsewhere;
+  if (one && r.elsewhere.length === 1) said.push(`${one.name} is on “${one.there}” there. It stays on “${one.here}” here`);
+  else if (one) said.push(`${r.elsewhere.length} things are on other islands there. Here they stay where they are`);
+  if (r.differ) said.push(`${n(r.differ, 'thing')} ${r.differ === 1 ? 'is' : 'are'} worded differently there. The wording here was kept, so do not throw that copy away yet`);
+  return `${said.join('. ')}.`;
 }
 
 /** Puts one thing back where it stood, unless something else stands there by now. */

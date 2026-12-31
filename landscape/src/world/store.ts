@@ -6,6 +6,8 @@ import { emptyWorld, type World } from './types.js';
 export const KEY = 'memory-landscape';
 /** What was found when a saved atlas could not be read. Kept until the person has dealt with it. */
 export const DAMAGED = 'memory-landscape-damaged';
+const COPIED = 'memory-landscape-copied';
+const WEEK = 7 * 86_400_000;
 
 export type Box = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -57,6 +59,33 @@ export class Store {
       return mergeWorlds(w, { ...world, title: w.title, things: world.things.filter((t) => here.has(t.id) || !this.known.has(t.id)) }).world;
     } catch {
       return w;
+    }
+  }
+
+  /** Whether this browser keeps anything for this page. A private window or a sandboxed frame may not. */
+  works(): boolean {
+    try {
+      this.box!.setItem(`${KEY}-try`, '1');
+      this.box!.removeItem(`${KEY}-try`);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** Whether it is time to say again that a copy is worth having. Saying it counts, so that it is once a week at most. */
+  copyDue(): boolean {
+    try {
+      const last = Number(this.box?.getItem(COPIED) ?? 0);
+      return !(Math.abs(this.clock() - last) < WEEK);
+    } catch {
+      return false;
+    }
+  }
+  copied() {
+    try {
+      this.box?.setItem(COPIED, String(this.clock()));
+    } catch {
+      /* then it is said again */
     }
   }
 

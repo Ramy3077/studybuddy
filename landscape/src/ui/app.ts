@@ -6,9 +6,10 @@ import { AHEAD_DAYS, DAY, figure, FIRM, invitation, lastSeen, planRound, readTra
 import { exampleWorld } from '../world/example.js';
 import { ridges } from '../world/place.js';
 import { Store, type Box } from '../world/store.js';
-import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, tidy, tidyDetail, unmerge, writeWorld, type Line } from '../world/transfer.js';
+import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, tidy, tidyDetail, told, unmerge, writeWorld, type Line } from '../world/transfer.js';
 import { DEFAULT_REGION, DEFAULT_TITLE, emptyWorld, LIMITS, type Thing, type World } from '../world/types.js';
-import { ago, count, h, hence, list, saveFile } from './dom.js';
+import { copyOut, keepThroughReload } from './copy.js';
+import { ago, count, h, hence } from './dom.js';
 
 const LIGHT_KEY = 'memory-landscape-light';
 const LIGHTS: [string, string, number | null][] = [
@@ -39,6 +40,25 @@ interface Session {
   had: number;
   round: boolean;
 }
+
+/** A copy taken as text, not a list that happens to begin with a bracket. */
+const isCopy = (text: string) => /^\s*\{[^]*"things"/.test(text);
+const whyNot = (e: unknown) => (e instanceof ImportError ? e.message : 'That could not be read.');
+/** The date here, not in Greenwich. */
+const today = () => {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+};
+
+/** The button at the foot of a form, or Enter in one of its lines. Not a real form: a sandboxed frame may refuse to submit one. */
+const onDone = (form: HTMLElement, done: () => void) => {
+  form.querySelector('[data-done]')!.addEventListener('click', done);
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || !(e.target as HTMLElement).matches('input')) return;
+    e.preventDefault();
+    done();
+  });
+};
 
 export class App {
   private store: Store;
@@ -95,6 +115,7 @@ export class App {
     box: Box | null,
   ) {
     this.store = new Store(box);
+    keepThroughReload(this.draft);
     const saved = this.store.load();
     this.example = !saved?.things.length;
     this.world = this.example ? exampleWorld(this.now) : saved!;
@@ -188,7 +209,7 @@ export class App {
     if (this.example) this.world = fn(this.world);
     else {
       this.world = this.store.update(fn);
-      if (this.store.failed) this.note('This browser would not save that. Use “Your copy” to save a file before you close the page.', undefined, true);
+      if (this.store.failed) this.note('This browser would not save that. Take a copy with you before you close the page.', () => this.openCopies(), true, 'Your copy');
     }
     this.now = Date.now();
   }
@@ -264,7 +285,7 @@ export class App {
     if (!this.world.things.length) return 'Nothing here yet. Write down one thing you would hate to forget, and it comes up as land.';
     if (this.offset > 0.25) {
       const d = Math.round(this.offset);
-      return `${d === 1 ? 'Tomorrow' : `In ${d} days`}, if you visit nothing: ${dry} of ${n} still above water. The dashed line is today’s coast.`;
+      return `${d === 1 ? 'Tomorrow' : `In ${d} days`}, if you visit nothing: ${dry} of ${n} still above water. The outline is today’s coast.`;
     }
     if (this.offset < -0.25) return n ? `${ago(-this.offset).replace(/^./, (c) => c.toUpperCase())}: ${count(n, 'thing')} kept, ${dry} above water, as it was judged then.` : 'Before anything was written down.';
     const under = vals.filter((e) => levelOf(e) === 'under').length;
@@ -672,6 +693,10 @@ export class App {
     this.adopt();
     this.goHome();
     if (ended?.round && ended.at) this.tell(`${ended.at > 1 ? `${ended.had} of ${ended.at} came back to you.` : ended.had ? 'It came back to you.' : 'It had gone, and now you have read it again.'} ${this.summary(this.world.things.map((t) => this.reading(t)))}`);
+    if (ended?.round && ended.at && !this.example && !this.store.failed && this.world.things.length >= 5 && this.store.copyDue()) {
+      this.store.copied();
+      this.note('This atlas is in this browser and nowhere else. Keep a copy of it too.', () => this.openCopies(), false, 'Your copy');
+    }
     const id = this.back?.dataset.id;
     const target = id ? this.names.find((n) => n.thing.id === id)?.el : this.back;
     if (target?.isConnected && target.offsetParent !== null) target.focus({ preventScroll: true });
@@ -682,18 +707,19 @@ export class App {
   private typed() {
     return [...this.slip!.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[type=text], textarea')].some((f) => f.value !== f.defaultValue);
   }
-  private note(text: string, undo?: () => void, stay = false) {
+  private note(text: string, act?: () => void, stay = false, label = 'Undo') {
     if (this.store.failed && !this.example && !stay) {
-      text += ' But this browser would not save it: use “Your copy” to save a file before you close the page.';
+      text += ' But this browser would not save it: take a copy with you before you close the page.';
       stay = true;
+      if (!act) [act, label] = [() => this.openCopies(), 'Your copy'];
     }
     clearTimeout(this.noteTimer);
     this.root.querySelector('.note')?.remove();
     const el = h('div', { class: 'note', role: 'status' }, h('span', {}, text));
-    if (undo) el.append(h('button', { type: 'button', onClick: () => (undo(), el.remove()) }, 'Undo'));
+    if (act) el.append(h('button', { type: 'button', onClick: () => (act(), el.remove()) }, label));
     if (stay) el.append(h('button', { type: 'button', onClick: () => el.remove() }, 'OK'));
     this.root.append(el);
-    if (!stay) this.noteTimer = window.setTimeout(() => el.remove(), undo ? 12_000 : 6000);
+    if (!stay) this.noteTimer = window.setTimeout(() => el.remove(), act ? 12_000 : 6000);
   }
   /** Takes back one step from the atlas as it is by then, so nothing done since is lost. */
   private undo(back: (w: World) => World) {
@@ -821,13 +847,13 @@ export class App {
     if (!t) return;
     const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, value: t.name, required: true });
     const detail = h('textarea', { id: 'detail', rows: 3, maxlength: LIMITS.detail }, t.detail);
-    const form = h('form', {}, h('label', { for: 'name' }, 'Name on the map'), name, h('label', { for: 'detail' }, 'What should come to mind'), detail, ...this.regionField(t.region));
+    const form = h('div', { role: 'form' }, h('label', { for: 'name' }, 'Name on the map'), name, h('label', { for: 'detail' }, 'What should come to mind'), detail, ...this.regionField(t.region));
     const region = form.querySelector<HTMLInputElement>('#region')!;
     form.append(
       h(
         'div',
         { class: 'row' },
-        h('button', { type: 'submit', class: 'go' }, 'Save'),
+        h('button', { type: 'button', class: 'go', 'data-done': true }, 'Save'),
         h('button', { type: 'button', class: 'plain', onClick: () => {
           let gone = t;
           let index = 0;
@@ -841,8 +867,7 @@ export class App {
         } }, 'Take it off the map'),
       ),
     );
-    form.addEventListener('submit', (ev) => {
-      ev.preventDefault();
+    onDone(form, () => {
       const n = tidy(name.value, LIMITS.name);
       if (!n) return name.focus();
       this.change((w) => moveThing({ ...w, things: w.things.map((q) => (q.id === id ? { ...q, name: n, detail: tidyDetail(detail.value) } : q)) }, id, tidy(region.value, LIMITS.region) || t.region));
@@ -860,6 +885,7 @@ export class App {
     this.world = own ?? emptyWorld();
     this.swap();
     if (!this.world.things.length) this.openAdd();
+    if (!this.store.works()) this.note('This browser keeps nothing for this page. What you write here is gone when you close or reload it, unless you take a copy with you first.', undefined, true);
   }
   private showExample() {
     this.example = true;
@@ -885,30 +911,38 @@ export class App {
     const detail = h('textarea', { id: 'detail', rows: 2, maxlength: LIMITS.detail, placeholder: 'Two girls, Mia and Jo. Keeps bees.' });
     detail.value = this.draft.detail;
     const form = h(
-      'form',
-      { onInput: () => Object.assign(this.draft, { name: name.value, detail: detail.value }) },
+      'div',
+      { role: 'form', onInput: () => Object.assign(this.draft, { name: name.value, detail: detail.value }) },
       h('label', { for: 'name' }, 'Name on the map'),
       name,
       h('label', { for: 'detail' }, 'What should come to mind'),
       detail,
       ...this.regionField(this.lastRegion || (this.world.things.at(-1)?.region ?? '')),
-      h('div', { class: 'row' }, h('button', { type: 'submit', class: 'go' }, 'Put it on the map'), h('button', { type: 'button', class: 'plain', onClick: () => this.openCopies() }, 'Bring in a list')),
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', 'data-done': true }, 'Put it on the map'), h('button', { type: 'button', class: 'plain', onClick: () => this.openCopies() }, 'Bring in a list')),
     );
     const region = form.querySelector<HTMLInputElement>('#region')!;
     detail.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
       e.preventDefault();
-      form.requestSubmit();
+      form.querySelector<HTMLElement>('[data-done]')!.click();
     });
     name.addEventListener('paste', (e) => {
       const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (isCopy(text)) {
+        e.preventDefault(); // a copy of an atlas, not a list
+        try {
+          this.bringAtlas(text);
+        } catch (err) {
+          this.note(whyNot(err));
+        }
+        return;
+      }
       const lines = readList(text);
       if (lines.length < 2) return;
       e.preventDefault();
       this.addLines(lines, region.value);
     });
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    onDone(form, () => {
       const n = tidy(name.value, LIMITS.name);
       if (!n) return name.focus();
       if (!this.addLines([{ name: n, detail: tidyDetail(detail.value) }], region.value)) return;
@@ -1021,6 +1055,7 @@ export class App {
     }
     const things = this.world.things.length;
     const out = h('p', { class: 'quiet', role: 'status' });
+    const copy = copyOut(`memory-landscape-${today()}.json`, 'Save a file', () => writeWorld(this.store.load() ?? this.world), () => this.store.copied()); // another tab may have added to it
     const file = h('input', { type: 'file', accept: '.json,.txt,.csv,.tsv,application/json,text/plain,text/csv', class: 'sr', tabindex: -1, 'aria-label': 'Choose a file', onChange: () => file.files?.[0] && void this.bringIn(file.files[0], region.value, out) });
     const paste = h('textarea', { id: 'paste', rows: 4, placeholder: 'obrigado = thank you\nbom dia = good morning', onInput: () => (this.draft.list = paste.value) });
     paste.value = this.draft.list;
@@ -1029,29 +1064,40 @@ export class App {
       this.adopt();
     } });
     const fields = this.regionField(this.lastRegion);
+    const where = h('p', { class: 'quiet', role: 'status' });
     const region = fields[1] as HTMLInputElement;
     this.lay(
       'Your copy',
       'wide',
       h('h2', {}, 'Your copy'),
-      h('p', {}, 'Your atlas is kept in this browser, on this device, and nowhere else. If the browser’s data is cleared, it is gone, and Safari clears sites you have not opened for a week. So save a file now and then.'),
-      h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', disabled: !things, onClick: () => {
-        saveFile(`memory-landscape-${new Date().toISOString().slice(0, 10)}.json`, writeWorld(this.store.load() ?? this.world)); // another tab may have added to it
-        out.textContent = 'Saved to your downloads.';
-      } }, 'Save a file'), h('button', { type: 'button', class: 'plain', onClick: () => file.click() }, 'Bring in a file'), file),
+      h('p', {}, this.store.works()
+        ? 'Your atlas is kept in this browser, on this device, and nowhere else. On another device, or for anyone else who opens this page, it is empty. If the browser’s data is cleared, it is gone, and Safari clears sites you have not opened for a week. So take a copy now and then.'
+        : 'This browser keeps nothing for this page. Your atlas is gone when you close or reload it, unless you take a copy with you first.'),
+      h('div', { class: 'row' }, ...(things ? copy.buttons : []), h('button', { type: 'button', class: things ? 'plain' : 'go', onClick: () => file.click() }, 'Bring in a file'), file),
+      ...copy.below,
       out,
       h('p', { class: 'quiet' }, 'Bringing in a saved atlas adds to this one and never removes anything. That is also how to move to another device.'),
-      h('h3', {}, 'Bring in a list'),
-      h('p', { class: 'quiet' }, 'One thing to a line, then = and what should come to mind. Tabs, dashes and colons work too, and so do .txt and .csv files.'),
+      h('h3', {}, 'Bring in a list or a copy'),
+      h('p', { class: 'quiet' }, 'One thing to a line, then = and what should come to mind. Tabs, dashes and colons work too, and so do .txt and .csv files. A copy taken as text goes here as it is.'),
       paste,
       ...fields,
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', onClick: () => {
+        if (isCopy(paste.value)) {
+          try {
+            this.bringAtlas(paste.value);
+            this.draft.list = '';
+          } catch (e) {
+            where.textContent = whyNot(e);
+          }
+          return;
+        }
         const lines = readList(paste.value);
         if (!lines.length) return paste.focus();
         if (!this.addLines(lines, region.value)) return;
         this.draft.list = '';
         this.shut();
       } }, 'Put them on the map')),
+      where,
       h('label', { for: 'title' }, 'Name of the atlas'),
       title,
     );
@@ -1060,43 +1106,45 @@ export class App {
     try {
       if (file.size > 20_000_000) throw new ImportError('That file is too big to be an atlas.');
       const text = await file.text();
-      if (/^\s*[{[]/.test(text)) {
-        let data: unknown;
-        try {
-          data = JSON.parse(text);
-        } catch {
-          throw new ImportError('That file is damaged and could not be read.');
-        }
-        const { world, dropped } = readWorld(data, Date.now());
-        let r = { added: 0, updated: 0, full: 0, differ: 0 };
-        let before = this.world;
-        this.change((w) => {
-          before = w;
-          const m = mergeWorlds(w, world);
-          r = m;
-          return m.world;
-        });
-        this.shut();
-        const left = dropped + r.full;
-        const said = r.added || r.updated ? list([r.added && `${count(r.added, 'thing')} added`, r.updated && `${r.updated} brought up to date`].filter(Boolean) as string[]) : 'Everything in that file was already here';
-        this.note(`${said}.${left ? ` ${count(left, 'entry', 'entries')} could not be used.` : ''}${r.differ ? ` ${count(r.differ, 'thing')} ${r.differ === 1 ? 'is' : 'are'} worded differently in that file. The wording here was kept, so do not throw the file away yet.` : ''}`, this.undo((w) => unmerge(w, before, world)));
-      } else {
+      if (/^\s*[{[]/.test(text)) this.bringAtlas(text);
+      else {
         const lines = readList(text, /\.csv$/i.test(file.name));
         if (!lines.length) throw new ImportError('There was nothing to read in that file.');
         if (this.addLines(lines, region || file.name.replace(/\.\w+$/, ''))) this.shut();
       }
     } catch (e) {
-      out.textContent = e instanceof ImportError ? e.message : 'That file could not be read.';
+      out.textContent = whyNot(e);
     }
+  }
+  /** Adds another copy of an atlas to this one, from a file or as text. */
+  private bringAtlas(text: string) {
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new ImportError('That copy is damaged and could not be read.');
+    }
+    const { world, dropped } = readWorld(data, Date.now());
+    let before = this.world;
+    let r = mergeWorlds(before, world);
+    this.change((w) => {
+      before = w;
+      r = mergeWorlds(w, world);
+      return r.world;
+    });
+    this.shut();
+    this.note(told(r, dropped), this.undo((w) => unmerge(w, before, world)));
   }
   private tellDamaged() {
     const raw = this.store.damaged()!;
+    const copy = copyOut('memory-landscape-damaged.txt', 'Save the original', () => raw, () => {});
     this.lay(
       'Part of your atlas could not be read',
       '',
       h('h2', {}, 'Part of your atlas could not be read'),
       h('p', {}, 'What was saved in this browser is damaged. Whatever could be read is on the map. The original is untouched: save it before you go on.'),
-      h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', onClick: () => saveFile('memory-landscape-damaged.txt', raw) }, 'Save the original'), h('button', { type: 'button', class: 'plain', onClick: () => (this.store.forgetDamaged(), this.shut()) }, 'I have it, carry on')),
+      h('div', { class: 'row' }, ...copy.buttons, h('button', { type: 'button', class: 'plain', onClick: () => (this.store.forgetDamaged(), this.shut()) }, 'I have it, carry on')),
+      ...copy.below,
     );
   }
 }

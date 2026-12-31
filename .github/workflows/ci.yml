@@ -53,5 +53,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      # Uses the Chrome that comes with the runner.
-      - run: npm run test:browser
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb
+      # Uses the Chrome that comes with the runner, and Ubuntu's WebKit.
+      - run: xvfb-run -a npm run test:browser
+        env:
+          REQUIRE_WEBKIT: 1

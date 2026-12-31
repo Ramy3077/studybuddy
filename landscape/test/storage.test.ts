@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DAMAGED, KEY, Store, type Box } from '../src/world/store.js';
 import { recallNow } from '../src/model/track.js';
-import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, unmerge, writeWorld } from '../src/world/transfer.js';
+import { addThings, ImportError, mergeWorlds, moveThing, readList, readWorld, restore, told, unmerge, writeWorld } from '../src/world/transfer.js';
 import { emptyWorld, FORMAT, LIMITS, type World } from '../src/world/types.js';
 
 const NOW = Date.UTC(2027, 0, 10, 12);
@@ -227,6 +227,29 @@ describe('nothing a person did is lost', () => {
     const w = world('Ada');
     const m = mergeWorlds(w, { ...w, things: [{ ...w.things[0]!, detail: 'changed on the phone' }] });
     expect([m.differ, m.world.things[0]!.detail]).toEqual([1, 'about Ada']);
+  });
+  it('says which island a thing stays on when the other copy has it elsewhere', () => {
+    const w = world('Ada', 'Bo');
+    const there = { ...w, things: w.things.map((t) => ({ ...t, region: 'Work' })) };
+    const one = mergeWorlds(w, { ...w, things: [there.things[0]!] });
+    expect(one.world.things).toEqual(w.things);
+    expect(told(one, 0)).toBe('Nothing new in that copy, but it is not the same as this one. Ada is on “Work” there. It stays on “r” here.');
+    expect(told(mergeWorlds(w, there), 0)).toMatch(/2 things are on other islands there\. Here they stay where they are\.$/);
+    expect(told(mergeWorlds(w, w), 0)).toBe('Everything in that copy was already here.');
+    expect(told(mergeWorlds(there, { ...there, things: there.things.map((t) => ({ ...t, region: 'work' })) }), 0)).toBe('Everything in that copy was already here.');
+  });
+  it('knows whether anything is kept, and asks for a copy once a week at most', () => {
+    let now = NOW;
+    const box = new FakeBox();
+    const s = new Store(box, () => now);
+    expect([s.works(), new Store(null).works(), s.copyDue()]).toEqual([true, false, true]);
+    s.copied();
+    now += 6 * DAY;
+    expect(s.copyDue()).toBe(false);
+    now += 2 * DAY;
+    expect(s.copyDue()).toBe(true);
+    box.room = 0;
+    expect(s.works()).toBe(false);
   });
   it('a line too long for the map keeps all its words', () => {
     const line = 'word '.repeat(60).trim();

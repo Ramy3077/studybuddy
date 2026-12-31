@@ -79,7 +79,9 @@ void main(){
   vec3 col = mix(sea, land, smoothstep(-0.7, 0.7, h / fh));
   col = mix(col, mix(vec3(0.10, 0.27, 0.36), vec3(0.72, 0.88, 0.92), uNight), edge(h, 0.45) * 0.85 * seen * float(in01));
   if (uPick.w > 0.0) { float l = length(vW - uPick.xy); col += uSunC * 0.10 * smoothstep(0.55, 0.0, l) * uPick.w * smoothstep(0.0, 0.05, h); }
-  if (uGhost > 0.0 && in01) col = mix(col, uMark, edge(T.g, 0.75) * step(0.0, sin((vW.x + vW.y * 0.8) * uDash)) * uGhost);
+  // Seen from far off a whole coast is shorter than a dash, and dashes would line up into stripes: there it is a thin, whole line.
+  float trail = mix(0.6, step(0.0, sin((vW.x + vW.y * 0.8) * uDash)), smoothstep(9.0, 14.0, uDash));
+  if (uGhost > 0.0 && in01) col = mix(col, uMark, edge(T.g, mix(0.4, 0.75, smoothstep(9.0, 14.0, uDash))) * trail * uGhost);
   o = vec4(col + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 1.0);
 }`,
 ] as const;
