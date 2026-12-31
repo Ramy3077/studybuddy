@@ -53,7 +53,7 @@ npm run check
 ```
 
 runs the type check, the unit tests and a browser run of the built page. It then runs the published file the way a Claude
-artifact is shown, in a sandboxed frame, also in WebKit if `webkit2gtk-driver` is installed. The browser run uses an installed Chrome, or the one named
+artifact is shown, in a sandboxed frame, also in WebKit if `webkit2gtk-driver` is installed (Ubuntu 24.04). The browser run uses an installed Chrome, or the one named
 in `CHROME`. `npm run pictures` takes the pictures again.
 
 | Folder | What is in it |

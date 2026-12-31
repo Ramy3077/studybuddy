@@ -39,7 +39,7 @@ jobs:
 
   # Memory Landscape stands on its own: no database, no secrets, its own lockfile.
   landscape:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # later releases name the WebKit driver differently
     defaults:
       run:
         working-directory: landscape
