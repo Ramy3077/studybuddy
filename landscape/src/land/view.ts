@@ -237,6 +237,7 @@ export class LandView {
     else {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
+      this.last = 0; // time out of sight is not a slow frame
     }
   }
   /** Rings on the water, from a touch or from land coming up. */
@@ -270,7 +271,7 @@ export class LandView {
     this.raf = 0;
     const gap = this.last ? t - this.last : 16;
     this.last = t;
-    const dt = Math.min(0.2, gap / 1000); // everything that moves is exact at any step, so a slow device sees fewer pictures, not a slower film
+    const dt = gap / 1000; // never capped: all movement is exact at any step, so a slow device sees fewer pictures, not a longer film
     let moving = false;
     const c = this.cam;
     const g = this.goal;
@@ -301,11 +302,11 @@ export class LandView {
       }
     if (this.alive > 0) {
       this.time += dt * Math.min(1, this.alive / 2.5);
-      this.alive = Math.max(0, this.alive - gap / 1000); // by the clock, so a slow device rests as soon as a fast one
+      this.alive = Math.max(0, this.alive - dt); // by the clock, so a slow device rests as soon as a fast one
       moving = true;
     }
     if (this.rings.length) {
-      this.rings.forEach((r) => (r.age += gap / 1000));
+      this.rings.forEach((r) => (r.age += dt));
       this.rings = this.rings.filter((r) => r.age < 3.2);
       moving = true;
     }

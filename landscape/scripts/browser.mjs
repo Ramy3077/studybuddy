@@ -272,7 +272,7 @@ const checks = [
   ['left alone, it stops drawing just as soon when every frame is very late', { reducedMotion: 'no-preference', viewport: { width: 480, height: 320 } }, async (page) => {
     await page.addInitScript(() => {
       const raf = window.requestAnimationFrame.bind(window);
-      window.requestAnimationFrame = (f) => raf((t) => setTimeout(() => f(t + 700), 700)) || 1;
+      window.requestAnimationFrame = (f) => raf((t) => setTimeout(() => f(t + 1300), 1300)) || 1; // slower than the slowest runner seen
     });
     await go(page);
     await page.keyboard.press('Shift');
@@ -305,8 +305,10 @@ const checks = [
 ];
 
 // The two that watch the clock go first, alone; the rest share the machine.
-const queue = checks.filter(([, o]) => o !== film);
-for (const c of checks.filter((q) => !queue.includes(q))) await check(...c);
+// Name part of a check to run only that: node scripts/browser.mjs "left alone"
+const wanted = checks.filter(([name]) => name.includes(process.argv[2] ?? ''));
+const queue = wanted.filter(([, o]) => o !== film);
+for (const c of wanted.filter((q) => !queue.includes(q))) await check(...c);
 await Promise.all(Array.from({ length: 4 }, async () => {
   for (let c; (c = queue.shift()); ) await check(...c);
 }));
