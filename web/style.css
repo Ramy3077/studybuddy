@@ -552,5 +552,6 @@ kbd { font-family: "IBM Plex Mono", monospace; font-size: 0.78em; padding: 1px 6
   .answers { grid-template-columns: 1fr; gap: 0; } .answers dd { margin-bottom: 8px; }
   .mock-start .seg-btn { padding: 8px 9px; font-size: 0.7rem; }
   .module-select { max-width: 160px; }
+  .paper-actions { gap: 8px; flex-wrap: wrap; } .paper-actions .btn { padding-inline: 13px; white-space: nowrap; }
   .topbar:has(.module-select:not([hidden])) .wordmark { display: none; } /* the moon stays; one row */
 }
