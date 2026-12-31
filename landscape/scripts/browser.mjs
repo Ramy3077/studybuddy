@@ -104,7 +104,7 @@ const checks = [
     await age(page, 20);
     const height = () => page.locator('.peak', { hasText: 'Sam' }).locator('i').textContent();
     const before = Number(await height());
-    await button(page, 'Visit 2 that are sinking').click();
+    await button(page, 'Visit 2 under water').click();
     const first = await page.locator('.slip h2').textContent();
     assert.equal(await page.getByText(/keeps bees|plays chess/).count(), 0);
     assert.equal(await button(page, 'I had it').count(), 0);
@@ -120,7 +120,43 @@ const checks = [
     assert.match(await page.locator('.say').textContent(), /^1 of 2 came back to you/);
     assert.ok(Number(await height()) > before);
     assert.deepEqual((await saved(page)).things.map((t) => t.visits.length), [1, 1]);
-    assert.equal(await page.getByRole('button', { name: /sinking/ }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: /^Visit/ }).count(), 0);
+  }],
+  ['a long list is asked for a round at a time, and after the round nothing presses', {}, async (page) => {
+    await own(page, ...Array.from({ length: 9 }, (_, i) => [`Thing ${i + 1}`, 'x']));
+    await page.keyboard.press('Escape');
+    assert.equal(await page.getByRole('button', { name: /^Visit/ }).count(), 0);
+    await age(page, 40);
+    assert.match(await page.locator('.say').textContent(), /^9 things kept\. 9 have gone under\. 6 visits today are enough\. The rest can wait\.$/);
+    await button(page, 'Visit 6 under water').click();
+    for (let i = 1; i <= 6; i++) {
+      await button(page, 'Show me').click();
+      await button(page, 'I had it').click();
+      await button(page, i < 6 ? `Next, ${i + 1} of 6` : 'Back to the map').click();
+    }
+    assert.match(await page.locator('.say').textContent(), /^6 of 6 came back to you\..*You have done today’s round, so the rest can wait\.$/);
+    assert.match(await button(page, 'Add something').getAttribute('class'), /go/);
+    assert.match(await button(page, 'Visit 3 under water').getAttribute('class'), /plain/);
+  }],
+  ['a thing can move to another island and keep its visits', {}, async (page) => {
+    await own(page, ['Sam', 'keeps bees', 'Work'], ['Mia', 'plays chess', 'Home']);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const w = JSON.parse(localStorage.getItem('memory-landscape'));
+      w.things[0].visits = [[w.things[0].created + 1, 1]];
+      localStorage.setItem('memory-landscape', JSON.stringify(w));
+    });
+    await page.reload();
+    await page.locator('.peak', { hasText: 'Sam' }).press('Enter');
+    await button(page, 'Change it').click();
+    await page.fill('#region', 'Home');
+    await button(page, 'Save').click();
+    assert.equal(await page.locator('.slip .where').textContent(), 'Home');
+    const sam = (await saved(page)).things.find((t) => t.name === 'Sam');
+    assert.deepEqual([sam.region, sam.visits.length], ['Home', 1]);
+    await button(page, 'Change it').click();
+    await page.mouse.click(1100, 400);
+    assert.equal(await page.locator('.slip').count(), 0); // nothing was typed, so touching the map closes it
   }],
   ['the name of a thing on the map does not give the answer away', {}, async (page) => {
     await own(page, ['Sam', 'keeps bees']);
@@ -315,7 +351,7 @@ const checks = [
     await small('shown');
     await button(page, 'I had it').tap();
     await small('risen');
-    await button(page, 'Stop here').tap();
+    await button(page, 'Back to the map').tap();
     await button(page, 'Index').tap();
     await small('index');
     await button(page, 'Close').tap();

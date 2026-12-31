@@ -22,40 +22,60 @@ const jitter = (n: number, seed: number) => {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
 const near = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
-/** Whether anything stands closer than `d`. Written out because placing a long list asks it millions of times. */
-function crowded(all: Spot[], x: number, y: number, d: number): boolean {
-  for (let i = all.length - 1; i >= 0; i--) {
-    const p = all[i]!;
-    const dx = p.x - x;
-    const dy = p.y - y;
-    if (dx * dx + dy * dy < d * d) return true;
+
+/** Spots sorted into squares, because placing a long list asks what is near a point millions of times. */
+class Squares {
+  private squares = new Map<number, Spot[]>();
+  constructor(spots: Spot[], private size: number) {
+    for (const p of spots) {
+      const key = this.key(Math.floor(p.x / size), Math.floor(p.y / size));
+      const square = this.squares.get(key);
+      if (square) square.push(p);
+      else this.squares.set(key, [p]);
+    }
   }
-  return false;
+  private key = (i: number, j: number) => i * 65_536 + j;
+  /** Whether anything stands closer than `d`, which is never more than a square's side. */
+  crowded(x: number, y: number, d: number): boolean {
+    const i = Math.floor(x / this.size);
+    const j = Math.floor(y / this.size);
+    for (let a = i - 1; a <= i + 1; a++)
+      for (let b = j - 1; b <= j + 1; b++)
+        for (const p of this.squares.get(this.key(a, b)) ?? []) {
+          const dx = p.x - x;
+          const dy = p.y - y;
+          if (dx * dx + dy * dy < d * d) return true;
+        }
+    return false;
+  }
 }
 
 export function findPlace(taken: Placed[], region: string): Spot {
   const own = taken.filter((p) => p.region === region);
-  const others = taken.filter((p) => p.region !== region);
   if (own.length) {
+    const mine = new Squares(own, REACHABLE);
+    const others = new Squares(taken.filter((p) => p.region !== region), CHANNEL);
     const c = { x: own.reduce((s, p) => s + p.x, 0) / own.length, y: own.reduce((s, p) => s + p.y, 0) / own.length };
+    const shore = own.reduce((r, p) => Math.max(r, near(p, c)), 0) + REACHABLE; // nothing further out could join the island
     let best: Spot | null = null;
     let score = Infinity;
-    for (let k = 1; k < 900; k++) {
+    for (let k = 1; ; k++) {
       const r = 0.13 * Math.sqrt(k);
+      if (r > shore || r - 0.4 > score) break;
       const spot = { x: c.x + r * Math.cos(k * TURN), y: c.y + r * Math.sin(k * TURN) };
-      if (r - 0.4 > score) break;
-      if (crowded(own, spot.x, spot.y, APART) || !crowded(own, spot.x, spot.y, REACHABLE - 0.06) || crowded(others, spot.x, spot.y, CHANNEL)) continue;
+      if (mine.crowded(spot.x, spot.y, APART) || !mine.crowded(spot.x, spot.y, REACHABLE - 0.06) || others.crowded(spot.x, spot.y, CHANNEL)) continue;
       const s = r + 0.4 * jitter(k, own.length * 31 + taken.length); // a little disorder, so islands are not discs
       if (s < score) [score, best] = [s, spot];
     }
-    if (best) return best;
+    if (best) return best; // otherwise other islands stand all round it, and it goes on across the water
   }
   if (!taken.length) return { x: 0, y: 0 };
+  const all = new Squares(taken, LANDFALL);
   const c = { x: taken.reduce((s, p) => s + p.x, 0) / taken.length, y: taken.reduce((s, p) => s + p.y, 0) / taken.length };
   for (let k = 1; ; k++) {
     const r = 0.2 * Math.sqrt(k);
     const spot = { x: c.x + r * Math.cos(k * TURN + 0.6), y: c.y + r * Math.sin(k * TURN + 0.6) };
-    if (!crowded(taken, spot.x, spot.y, LANDFALL)) return spot;
+    if (!all.crowded(spot.x, spot.y, LANDFALL)) return spot;
   }
 }
 
