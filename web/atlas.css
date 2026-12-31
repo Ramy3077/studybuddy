@@ -130,6 +130,7 @@ body > .land-sheet { position: fixed; z-index: 60; top: 80px; bottom: 20px; }
   .land-title { top: 16px; } .land-sum { font-size: 1.02rem; line-height: 1.36; margin-top: 4px; } .land-title .screen-title { font-size: 2.1rem; }
   .peak-text { max-width: 118px; padding: 3px 8px 4px; } .peak-text b { font-size: 0.84rem; } .peak-text i { font-size: 0.68rem; }
   .land-tools { grid-template-columns: repeat(2, auto); bottom: 66px; right: 12px; } .land-home { grid-column: 1 / -1; }
+  .land.many .land-tools { grid-template-columns: none; grid-auto-flow: column; align-items: center; } .land.many .land-home { grid-column: auto; order: -1; }
   body > .land-sheet { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 54svh; border-radius: 18px 18px 0 0; padding-bottom: 26px; animation: sheet-up .55s var(--ease) both; }
   .sheet-open .land-sum { display: none; }
   .sheet-open .toasts { bottom: 60svh; }

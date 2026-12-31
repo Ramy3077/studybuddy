@@ -140,7 +140,7 @@ function buildAtlas() {
   const d = atlas.data, body = $('atlas-body'); body.innerHTML = '';
   const canvas = el('canvas', { id: 'land-canvas', 'aria-hidden': 'true' });
   const tool = (label, sign, fn) => el('button', { class: 'icon-btn', type: 'button', 'aria-label': label, title: label, onClick: fn }, sign);
-  const stage = el('div', { class: 'land', id: 'land' }, canvas,
+  const stage = el('div', { class: d.concepts.length > 14 ? 'land many' : 'land', id: 'land' }, canvas,
     el('div', { class: 'land-labels', id: 'land-labels', role: 'group', 'aria-label': 'Topics on the map. Arrow keys move between them.' }),
     el('div', { class: 'land-title' },
       el('p', { class: 'eyebrow' }, 'What you remember ', el('span', { class: 'land-kind', id: 'land-kind' })),
@@ -326,12 +326,13 @@ function placeLabels(view) {
   const title = document.querySelector('.land-title'); if (title) taken.push([0, 0, title.offsetLeft + title.offsetWidth, title.offsetTop + title.offsetHeight]);
   const tools = document.querySelector('.land-tools'); if (tools) taken.push([tools.offsetLeft, tools.offsetTop, W, tools.offsetTop + tools.offsetHeight]);
   const sheet = $('land-sheet'); if (sheet) { const r = sheet.getBoundingClientRect(), o = view.canvas.getBoundingClientRect(); taken.push([r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]); }
-  const order = atlas.labels.map((l, i) => ({ l, i, p: (l.c.id === atlas.picked ? 100 : 0) + (l.rank >= 0 ? 10 - l.rank : 0) + (l.level === 'under' ? 2 : 0) })).sort((a, b) => b.p - a.p);
+  const fresh = new Set(atlas.change ? atlas.change.moves.filter((m) => m.answered).map((m) => m.c.id) : []); // just revised: named before the others
+  const order = atlas.labels.map((l, i) => ({ l, i, p: (l.c.id === atlas.picked ? 100 : 0) + (fresh.has(l.c.id) ? 20 : 0) + (l.rank >= 0 ? 10 - l.rank : 0) + (l.level === 'under' ? 2 : 0) })).sort((a, b) => b.p - a.p);
   const spots = order.map(({ l, i }) => ({ l, at: view.project(view.field.nodes[i].x, Math.max(0, elevation(atlas.cur.h[i])) + 0.03, -view.field.nodes[i].y) }));
   view.canvas.classList.add('ready');
   // Leave the hills themselves in view: a label may sit above or beside one, not on it.
   const hill = W < 760 ? 18 : 30;
-  if (atlas.reward) atlas.reward.items.forEach((q) => { const l = atlas.labels[q.i], h = atlas.cur.h[q.i], text = h < 0.02 ? 'no answers yet' : say(h); if (l.said !== text) { l.said = text; l.node.querySelector('i').textContent = text; } });
+  if (atlas.reward) atlas.reward.items.forEach((q) => { const l = atlas.labels[q.i], h = atlas.cur.h[q.i], text = h < 0.02 ? 'no answers yet' : say(h); if (l.said !== text) { l.said = text; l.look = ''; l.node.querySelector('i').textContent = text; } });
   spots.forEach(({ l, at }) => taken.push([at.x - 9, at.y - 9, at.x + 9, at.y + 9], l.level === 'under' || l.level === 'none' ? [0, 0, 0, 0] : [at.x - hill, at.y, at.x + hill, at.y + hill * 1.3]));
   spots.forEach(({ l, at }) => {
     const t = l.node.lastChild;
@@ -365,6 +366,7 @@ function frameStage() {
   const W = v.canvas.clientWidth || 1, H = v.canvas.clientHeight || 1, narrow = W < 760, sheet = $('land-sheet');
   const f = atlas.field, c = atlas.picked && f.nodes[atlas.data.concepts.findIndex((x) => x.id === atlas.picked)], title = document.querySelector('.land-title');
   v.inset = { left: narrow ? 0.03 : 0.05, right: !narrow && sheet ? Math.min(0.5, (sheet.offsetWidth + 30) / W) : narrow ? 0.03 : 0.05, top: narrow ? Math.min(0.42, (title.offsetHeight + 34) / H) : 0.17, bottom: narrow && sheet && v.canvas.getBoundingClientRect().bottom > sheet.offsetTop ? Math.min(0.6, (v.canvas.getBoundingClientRect().bottom - window.innerHeight + sheet.offsetHeight) / H) : narrow ? 0.05 : 0.13 };
+  const tools = document.querySelector('.land-tools'); if (narrowMap() && tools && !sheet) v.inset.bottom = Math.min(0.3, (H - tools.offsetTop + 12) / H); // a big module on a phone ends above the buttons, so they cover no topic
   if (c) { v.inset.top = Math.min(v.inset.top, narrow ? 0.2 : 0.15); }
   v.goal.fx = c ? (c.x - (f.x0 + f.w / 2)) * 0.9 : 0; v.goal.fz = c ? (-c.y - (f.z0 + f.d / 2)) * 0.9 : 0;
   v.goal.zoom = atlas.zoom * (c ? 1.5 : 1);
