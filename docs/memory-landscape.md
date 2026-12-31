@@ -47,7 +47,7 @@ It is often not the weakest topic: one nearly gone may need several visits, one 
 | It stops drawing when nothing moves, and lowers resolution, not frame rate, on slow devices | Battery. Once still, it redraws once at full sharpness | A slow device looks softer while moving |
 | A set started from the landscape ends on the landscape, not on a score page | Revising and seeing the land rise are one event. The score is in the sentence above the land | Other sets still end on the score page, with the landscape one button away |
 | The land arrives at its true height; only the camera moves | A map that grows on every visit would say something changed when nothing had | |
-| The fonts are served by the app | The page looks right at once, and no request goes to a font service | About 179 KB in `web/fonts`, under the Open Font Licence |
+| The fonts are served by the app | The page looks right at once, and no request goes to a font service | About 180 KB in `web/fonts`, under the Open Font Licence. IBM reserves the name "Plex", so its two files are IBM's own Latin files, unmodified, from `@ibm/plex-mono` 2.5.0; do not subset or convert them. The other two families reserve no name |
 | The list has everything the picture has | For screen readers, for preference, and where WebGL is missing | |
 | The old "confidence" bars left the Atlas | Two different measures of the same thing on one screen would mislead | It is still on the Desk and still picks ordinary questions |
 | Notes stay shut while a topic, or the passage it rests on, is part of an open mock exam | Same rule as practice. Two topics can share a passage | |
