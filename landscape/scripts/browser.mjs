@@ -250,13 +250,15 @@ const checks = [
     await range.press('Home');
     assert.match(await page.locator('.say').textContent(), /^Before anything|ago:/);
   }],
-  ['with reduced motion nothing moves by itself', {}, async (page) => {
+  ['with reduced motion nothing moves by itself: a few frames to draw the map, then none', {}, async (page) => {
     await go(page);
-    await page.waitForTimeout(1500);
-    const n = await page.evaluate(() => window.frames_);
-    await page.waitForTimeout(1500);
-    assert.equal(await page.evaluate(() => window.frames_), n);
-    assert.ok(n < 12, `${n} frames`);
+    // However slow the machine: three seconds without a frame, before the twelfth frame. Anything that keeps moving gets there first.
+    let n = -1;
+    for (let now; (now = await page.evaluate(() => window.frames_)) !== n || n === 0; ) {
+      n = now;
+      assert.ok(n < 12, `${n} frames and still drawing`);
+      await page.waitForTimeout(3000);
+    }
     assert.equal(await page.locator('input[type=range]').inputValue(), '0');
   }],
   ['left alone, it stops drawing', { reducedMotion: 'no-preference' }, async (page) => {
