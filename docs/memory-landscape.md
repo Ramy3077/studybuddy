@@ -99,7 +99,7 @@ ten-question set if its first question was still loading. That affected "Revise 
   motion, list, no WebGL, no answers, no exam date, exam today, 1 topic, 40 topics, lost graphics context.
 - Idle: the frame counter stops and no frame is scheduled. With reduced motion it draws 3 frames in all.
 - Drawing in software at 390 px: 219 ms a frame against 194 for the version before, on the same machine, for a stage 20% larger. It was 252 before nearer ground was drawn first and clear air skipped. Phones start at
-  0.8 of full resolution while moving; when frames are late it steps down to 0.41 within about a dozen frames, and the next visit starts there. At rest it is always sharp. This compares versions; it does not predict a phone.
+  0.8 of full resolution while moving; when frames are very late (over 60 ms) it steps down to 0.41 within about a dozen of them, and the next visit starts there. At rest it is always sharp. This compares versions; it does not predict a phone.
 - Before the second pass: script time per frame at 390 px while the land is moving, with the processor slowed 4 times: about 5 ms. Working out
   the ground plan is a one-off of about 0.4 to 0.5 s at the same setting, then kept.
 - Demo module: `/api/landscape` answers in about 80 ms with 21 KB.
