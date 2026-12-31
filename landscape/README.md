@@ -22,7 +22,7 @@ save a copy first and bring it in at the new place.
 ## Two minutes a day
 
 1. The line under the title says what has gone under and what is wearing down.
-2. **Visit** takes you to what is under water and what is nearest to it, six at most, and the button says how many of each. Say what you
+2. **Visit** takes you to what is under water and what is wearing down, six at most, and the button says how many of each. Say what you
    remember, then look, then say whether you had it. After six the rest can wait, also when you have been away.
 3. The land rises to its new height. The dashed line is where the coast was.
 
