@@ -64,10 +64,12 @@ export class App {
   private session: Session | null = null;
   private before: Map<string, number> | null = null;
   private picked: string | null = null;
-  private intro: { t: number; stage: number } | null = null;
+  private intro: { start: number; stage: number } | null = null;
   private slip: HTMLElement | null = null;
   private back: HTMLElement | null = null;
   private noteTimer = 0;
+  private boxes: [number, number, number, number][] = [];
+  private boxesAt = -1000;
   private lastRegion = '';
   private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private hour = Number(new URLSearchParams(location.search).get('hour') ?? NaN);
@@ -109,6 +111,9 @@ export class App {
       if (this.example || this.session || !w) return; // a visit under way is not interrupted: its answer is added to the latest copy
       this.world = w;
       this.adopt();
+    });
+    addEventListener('beforeunload', (e) => {
+      if (this.store.failed && !this.example) e.preventDefault();
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden || Date.now() - this.now < 600_000 || this.session) return;
@@ -197,7 +202,7 @@ export class App {
   private find = (id: string) => this.world.things.find((t) => t.id === id);
   private get pastDays() {
     const first = this.world.things.reduce((a, t) => Math.min(a, t.created), this.now);
-    return Math.min(120, Math.ceil((this.now - first) / DAY));
+    return Math.min(120, Math.floor((this.now - first) / DAY));
   }
 
   /** Takes in the world as it is now: ground, names, time scale, words. */
@@ -243,6 +248,7 @@ export class App {
     if (speak && !this.intro && !this.session) this.tell(this.summary(vals));
   }
   private tell(text: string) {
+    this.boxesAt = -1000;
     if (this.say.textContent === text) return;
     this.say.textContent = text;
     this.say.classList.remove('new');
@@ -293,7 +299,7 @@ export class App {
     this.bars.replaceChildren(...bars);
     const marks: [number, string][] = [[0, 'Today'], [30, innerWidth < 500 ? '1 month' : 'in a month'], [60, innerWidth < 500 ? '2' : 'two'], [90, innerWidth < 500 ? '3 months' : 'three months']];
     if (past > 20) marks.unshift([-past, ago(past)]);
-    this.ticks.replaceChildren(...marks.map(([d, text]) => h('span', { class: `tick${d === -past ? ' first' : d === AHEAD_DAYS ? ' last' : ''}`, style: `left:${at(d)}%`, 'aria-hidden': 'true' }, text)));
+    this.ticks.replaceChildren(...marks.map(([d, text]) => h('span', { class: `tick${d === -past || (d === 0 && past < 6) ? ' first' : d === AHEAD_DAYS ? ' last' : ''}`, style: `left:${at(d)}%`, 'aria-hidden': 'true' }, text)));
   }
   private paintTime(vals: (Reading | null)[]) {
     const past = this.pastDays;
@@ -330,7 +336,7 @@ export class App {
   }
   /** Per frame: ease what is drawn towards what is true. It never goes past it. */
   private step(dt: number): boolean {
-    const running = this.stepIntro(dt);
+    const running = this.stepIntro();
     const view = this.view!;
     if (this.settled || !this.field) return running;
     const k = this.still ? 1 : 1 - Math.exp(-dt * this.rate);
@@ -359,16 +365,16 @@ export class App {
     this.arrive();
     if (!this.view || this.still) return; // nothing moves by itself; the time scale shows the same thing by hand
     const g = this.view.goal;
-    Object.assign(this.view.cam, { ...g, dist: g.dist * 0.62, z: g.z + g.dist * 0.12, pitch: g.pitch - 0.22 });
+    Object.assign(this.view.cam, { ...g, dist: g.dist * 0.62, z: g.z - g.dist * 0.1, pitch: g.pitch - 0.2 });
     this.view.fly(3.4, 0);
-    this.intro = { t: 0, stage: 0 };
+    this.intro = { start: 0, stage: 0 };
     this.tell('Everything somebody wants to remember, as land. The higher it stands, the surer the memory.');
   }
-  private stepIntro(dt: number): boolean {
+  private stepIntro(): boolean {
     const q = this.intro;
     if (!q) return false;
-    q.t += dt;
-    const t = q.t;
+    q.start ||= performance.now();
+    const t = (performance.now() - q.start) / 1000; // by the clock: a slow device sees fewer pictures, not a longer film
     if (q.stage === 0 && t > 3) {
       q.stage = 1;
       this.tell('This is what the sea takes in three months, if nobody goes back.');
@@ -399,6 +405,7 @@ export class App {
   }
 
   private setInset() {
+    this.boxesAt = -1000;
     if (!this.view) return;
     const W = Math.max(1, this.canvas.clientWidth);
     const H = Math.max(1, this.canvas.clientHeight);
@@ -533,6 +540,7 @@ export class App {
     const inReadingOrder = [...this.names].sort((a, b) => a.thing.region.localeCompare(b.thing.region) || a.thing.x - b.thing.x);
     this.labels.replaceChildren(...this.regions.map((r) => r.el), ...inReadingOrder.map((n) => n.el));
     this.labels.hidden = !this.view;
+    this.labels.classList.toggle('many', this.names.length > 60);
   }
   private paintNames(vals: (Reading | null)[]) {
     this.names.forEach((n, i) => {
@@ -553,11 +561,17 @@ export class App {
     const v = this.view!;
     const W = this.canvas.clientWidth;
     const H = this.canvas.clientHeight;
-    const taken: [number, number, number, number][] = [];
-    for (const el of this.root.querySelectorAll<HTMLElement>('.sample, .head h1, .say, .margin button, .do button, .time, .slip, .glass button')) {
-      const r = el.getBoundingClientRect();
-      if (r.width) taken.push([r.left - 4, r.top - 2, r.right + 4, r.bottom + 2]);
+    // Measuring the words in the margin makes the browser lay the page out, so not on every frame.
+    const now = performance.now();
+    if (now - this.boxesAt > 200) {
+      this.boxesAt = now;
+      this.boxes = [];
+      for (const el of this.root.querySelectorAll<HTMLElement>('.sample, .head h1, .say, .margin button, .do button, .time, .slip, .glass button')) {
+        const r = el.getBoundingClientRect();
+        if (r.width) this.boxes.push([r.left - 4, r.top - 2, r.right + 4, r.bottom + 2]);
+      }
     }
+    const taken = [...this.boxes];
     const land: typeof taken = [];
     const hits = (boxes: typeof taken, a: number, b: number, c: number, d: number) => boxes.some((q) => q[0] < c && q[2] > a && q[1] < d && q[3] > b);
     const clash = (a: number, b: number, c: number, d: number) => a < 4 || c > W - 4 || b < 4 || d > H - 4 || hits(taken, a, b, c, d);
@@ -635,8 +649,9 @@ export class App {
     this.slip = h('section', { class: `slip ${kind}`, role: 'dialog', 'aria-label': label, tabindex: -1 }, h('button', { type: 'button', class: 'shut', 'aria-label': 'Close', onClick: () => this.shut() }, '×'), ...body);
     this.root.append(this.slip);
     this.root.classList.add('has-slip');
-    (this.slip.querySelector<HTMLElement>('[autofocus]') ?? this.slip).focus({ preventScroll: true });
+    (this.slip.querySelector<HTMLElement>('[data-first]') ?? this.slip).focus({ preventScroll: true });
     this.setInset();
+    if (kind === 'wide' && this.canvas.clientWidth > 700) this.goHome(); // the map moves over rather than being covered
   }
   private shut() {
     const ended = this.session;
@@ -649,7 +664,7 @@ export class App {
     this.root.classList.remove('has-slip');
     this.adopt();
     this.goHome();
-    if (ended?.round && ended.at) this.tell(`${ended.had} of ${ended.at} came back to you. ${this.summary(this.world.things.map((t) => this.reading(t)))}`);
+    if (ended?.round && ended.at) this.tell(`${ended.at > 1 ? `${ended.had} of ${ended.at} came back to you.` : ended.had ? 'It came back to you.' : 'It had gone, and now you have read it again.'} ${this.summary(this.world.things.map((t) => this.reading(t)))}`);
     const id = this.back?.dataset.id;
     const target = id ? this.names.find((n) => n.thing.id === id)?.el : this.back;
     if (target?.isConnected && target.offsetParent !== null) target.focus({ preventScroll: true });
@@ -716,6 +731,7 @@ export class App {
   }
   private answer(t: Thing, ok: 0 | 1) {
     const s = this.session!;
+    this.offset = 0;
     const at = Date.now();
     const was = recallNow(t, at).mean;
     this.change((w) => ({ ...w, things: w.things.map((q) => (q.id === t.id ? { ...q, visits: [...q.visits, [Math.max(at, lastSeen(q) + 1), ok]] } : q)) }));
@@ -762,7 +778,7 @@ export class App {
     const n = t.visits.length;
     const days = (this.now - t.created) / DAY;
     const gone = t.visits.filter(([, ok]) => !ok).length;
-    const go = h('button', { type: 'button', class: 'go', autofocus: true, onClick: () => this.visit({ ids: [id], at: 0, had: 0, round: false }) }, 'Try to recall it');
+    const go = h('button', { type: 'button', class: 'go', 'data-first': true, onClick: () => this.visit({ ids: [id], at: 0, had: 0, round: false }) }, 'Try to recall it');
     this.lay(
       t.name,
       '',
@@ -844,7 +860,7 @@ export class App {
     this.offset = 0;
     this.picked = null;
     const first = !this.world.things.length;
-    const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, required: true, autofocus: true, autocomplete: 'off', placeholder: 'Sam from accounts' });
+    const name = h('input', { type: 'text', id: 'name', maxlength: LIMITS.name, required: true, 'data-first': true, autocomplete: 'off', placeholder: 'Sam from accounts' });
     const detail = h('textarea', { id: 'detail', rows: 2, maxlength: LIMITS.detail, placeholder: 'Two girls, Mia and Jo. Keeps bees.' });
     const form = h(
       'form',
@@ -903,7 +919,7 @@ export class App {
       this.view?.ripple(added[0]!.x, -added[0]!.y, 1.1);
       this.tell(`${added[0]!.name} is on the map. You have only just written it down, so its height is a guess until you come back to it, tomorrow or the day after.`);
     } else this.goHome();
-    if (!this.store.failed) this.note(added.length === 1 ? `${added[0]!.name} is on the map.` : `${added.length} things are on the map${added.length < lines.length ? '. The rest did not fit' : ''}.`, this.undoTo(before));
+    if (!this.store.failed && added.length > 1) this.note(`${added.length} things are on the map${added.length < lines.length ? '. The rest did not fit' : ''}.`, this.undoTo(before));
     return added.length;
   }
 
@@ -996,7 +1012,7 @@ export class App {
       'Your copy',
       'wide',
       h('h2', {}, 'Your copy'),
-      h('p', {}, 'Your atlas is kept in this browser, on this device, and nowhere else. If the browser’s data is cleared, it is gone, so save a file now and then.'),
+      h('p', {}, 'Your atlas is kept in this browser, on this device, and nowhere else. If the browser’s data is cleared, it is gone, and Safari clears sites you have not opened for a week. So save a file now and then.'),
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'go', disabled: !things, onClick: () => {
         saveFile(`memory-landscape-${new Date().toISOString().slice(0, 10)}.json`, writeWorld(this.world));
         out.textContent = 'Saved to your downloads.';

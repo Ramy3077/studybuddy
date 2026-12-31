@@ -1,0 +1,50 @@
+# What the height means
+
+Height is the estimated chance that a thing would come to you if you were asked right now. It is an estimate, and it
+has never been checked against real people.
+
+## The model
+
+Copied from StudyBuddy (`src/quiz/memory.ts` at `7cb103f`) without changing its arithmetic. `test/model.test.ts` compares it with
+figures the original produced, to twelve decimals.
+
+    recall after t days = C × 2^(−t / S)
+
+- **S**, the half-life, grows after a success, more when the thing was nearly forgotten, and halves after a miss.
+- **C**, the ceiling, is how much of it you ever got hold of.
+- Nobody knows your S, C or how fast S grows, so the model keeps a grid of 400 plausible combinations and weighs each by
+  how well it explains your visits so far. The height is their average. Their spread is the uncertainty.
+
+These are judgement calls, not values fitted to data: half-lives start around 14 days (80% between about 4 and 50).
+
+## What this version decides on top of it
+
+| Decision | Why |
+|---|---|
+| Writing something down is given to the model as an answer that could not have been wrong (a guess chance of 1) | It starts the clock without claiming that you remember. No belief about your memory changes; a test holds this |
+| A visit is given as free recall (a guess chance of 0) | You say what you remember before you look. There is nothing to guess from |
+| The sea is at 37.5%, the firm line at 67.5% | Where the rounded figure turns to 40 and to 70 |
+| A thing is worth a visit below the firm line, unless you saw it in the last 12 hours | Recalling again at once proves little |
+| Visits are ordered by how much one would raise expected recall two weeks from now, six to a round | About two minutes. It is not always the lowest first |
+| After a miss the land still rises | You have just read it again. The screen says so, and says it will wear down quickly |
+
+## What each thing on the map means
+
+| You see | It is |
+|---|---|
+| Height of a summit, and the number beside it | The estimate, on a straight-line scale. The slopes only lead to it |
+| Brown lines | Every 10 points; the heavier one is 70 |
+| Magenta mark | Below 70: worth a visit |
+| Italic name and a cross | Under water. Italics for water and a cross for a sunken rock are chart conventions |
+| Pale ground, broken coast | The 80% range is wide: little to go on |
+| Dashed magenta line | The coast being compared with: today's when you look ahead, the old one after a visit |
+
+Texture, waves, light and how near islands are to each other carry no information. The texture may cut into a slope but never
+raises land and never touches a summit; tests hold it to that.
+
+## Limits
+
+- You mark yourself, so the map is as honest as you are.
+- Things you meet outside the map are invisible to it.
+- Real forgetting often has a longer tail than this curve, so three months ahead is probably too gloomy.
+- Everything is treated as equally hard.

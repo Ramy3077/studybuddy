@@ -476,6 +476,7 @@ export class LandView {
     gl.uniform1f(u.uNight!, L.night);
     gl.uniform1f(u.uGhost!, this.ghost);
     gl.uniform1f(u.uTurn!, this.turn);
+    gl.uniform1f(u.uDash!, Math.min(70, (0.42 * this.canvas.clientHeight) / this.cam.dist)); // dashes keep their size on screen
     gl.uniform4f(u.uPick!, this.pick?.x ?? 0, this.pick?.z ?? 0, 0, this.pick ? 1 : 0);
     const rings = new Float32Array(RINGS * 4);
     this.rings.forEach((r, i) => rings.set([r.x, r.z, 0.1 + r.age * 0.55, r.power * Math.min(1, r.age * 6) * Math.max(0, 1 - r.age / 3.2) ** 1.5], i * 4));

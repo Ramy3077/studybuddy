@@ -49,7 +49,7 @@ function crests(x: number, y: number): number {
   return Math.min(1, s);
 }
 /** A mountain's profile: a narrow top on a broad massif with a long foot. 1 at the summit, 0 at REACH. */
-const profile = (d: number) => (d >= REACH ? 0 : (0.8 * Math.exp(-((d / 0.8) ** 2)) + 0.2 * Math.exp((0.03 - Math.hypot(d, 0.03)) / 0.17)) * smooth(Math.min(1, (REACH - d) / 0.45)));
+const profile = (d: number) => (d >= REACH ? 0 : (0.8 * Math.exp(-((d / 0.8) ** 2)) + 0.2 * Math.exp((0.05 - Math.hypot(d, 0.05)) / 0.17)) * smooth(Math.min(1, (REACH - d) / 0.45)));
 
 export interface Node {
   x: number;
@@ -197,6 +197,7 @@ export class LandField {
     this.start[n] = who.length;
     this.who = Uint16Array.from(who);
     this.weight = Float32Array.from(weight);
+    for (let o = 0; o < this.data.length; o += 4) this.data[o] = this.data[o + 1] = BED;
     this.amp = new Float32Array(nodes.length + ridges.length);
     this.amp2 = new Float32Array(this.amp.length);
   }
@@ -206,15 +207,19 @@ export class LandField {
     const { data, start, who, weight, cut, amp, amp2, ridges } = this;
     const N = this.nodes.length;
     const up = (r: number | null | undefined) => (r == null ? 0 : Math.max(0, elevation(r) - BED));
+    let moved = false; // the coast being compared with rarely changes, so it is worked out only when it does
     for (let a = 0; a < N; a++) {
       amp[a] = up(recall[a]);
-      amp2[a] = up(other[a]);
+      const b = Math.fround(up(other[a]));
+      if (b !== amp2[a]) moved = true;
+      amp2[a] = b;
     }
     ridges.forEach((l, i) => {
       amp[N + i] = Math.min(amp[l.a]!, amp[l.b]!);
       amp2[N + i] = Math.min(amp2[l.a]!, amp2[l.b]!);
     });
     for (let k = 0, o = 0; k < cut.length; k++, o += 4) {
+      if (start[k] === start[k + 1]) continue; // open sea, set once when the field was made
       let s = 0;
       let g = 0;
       let m = 0;
@@ -227,10 +232,12 @@ export class LandField {
         v *= v;
         v *= v;
         s += v * v;
-        v = w * amp2[a]!;
-        v *= v;
-        v *= v;
-        g += v * v;
+        if (moved) {
+          v = w * amp2[a]!;
+          v *= v;
+          v *= v;
+          g += v * v;
+        }
         if (a < N) {
           m += w * w * unsure[a]!;
           sum += w * w;
@@ -238,7 +245,7 @@ export class LandField {
       }
       const c = 1 - cut[k]! * 0.34;
       data[o] = BED + Math.sqrt(Math.sqrt(Math.sqrt(s))) * c;
-      data[o + 1] = BED + Math.sqrt(Math.sqrt(Math.sqrt(g))) * c;
+      if (moved) data[o + 1] = BED + Math.sqrt(Math.sqrt(Math.sqrt(g))) * c;
       data[o + 2] = sum > 0 ? m / sum : 0;
     }
   }

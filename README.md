@@ -17,6 +17,12 @@ The hosted demo runs on a small set of original ML notes written for it (linear 
 functions, gradient descent, overfitting, regularisation, k-means). They live in
 [`demo/corpus`](demo/corpus). It uses the offline mock providers, so it makes no paid API calls.
 
+## Memory Landscape
+
+[`landscape/`](landscape) is a separate, self-standing app: what you remember, as islands the sea takes back as you forget. It is for
+anything worth remembering, needs no account, server or database, and shares no code with StudyBuddy at run time.
+Run it with `cd landscape && npm install && npm start`.
+
 ## What it does
 
 - **Ingests** PDFs (per page), Markdown notes (Obsidian syntax cleaned up) and caption transcripts,

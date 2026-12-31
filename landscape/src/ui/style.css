@@ -55,6 +55,7 @@ h1, h2, h3, p { margin: 0; }
 .peak.under .word { font-family: Alegreya, 'Hoefler Text', Georgia, serif; font-style: italic; text-shadow: 0 0 3px var(--halo-sea), 0 0 5px var(--halo-sea), 0 0 8px var(--halo-sea); }
 .peak.under .word b { font-weight: 400; font-size: 1.06em; }
 .peak.under .top { border: 0; width: 9px; height: 9px; left: -4.5px; top: -4.5px; background: linear-gradient(var(--deep), var(--deep)) center/100% 1.6px no-repeat, linear-gradient(var(--deep), var(--deep)) center/1.6px 100% no-repeat; } /* the chart sign for a rock under water */
+.many .peak:not(:hover, :focus-visible, .picked) .top { transform: scale(0.72); }
 .peak.mini .word { visibility: hidden; }
 .peak.mini:is(:hover, :focus-visible) .word { visibility: visible; z-index: 3; }
 .peak:is(:hover, :focus-visible, .picked) { z-index: 4; }
@@ -132,7 +133,7 @@ textarea { resize: vertical; min-height: 66px; line-height: 1.35; }
 .scale > p { margin: 0; padding: 4px 0 6px; }
 .scale > div:nth-last-of-type(1) { border-bottom: 1.5px solid var(--rule); }
 
-.note { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); background: var(--ink); color: var(--slip); padding: 9px 16px; display: flex; gap: 16px; align-items: center; max-width: min(34rem, calc(100vw - 32px)); z-index: 6; }
+.note { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); background: var(--ink); color: var(--slip); padding: 9px 16px; display: flex; gap: 16px; align-items: center; width: max-content; max-width: min(34rem, calc(100vw - 28px)); z-index: 6; }
 .note button { text-decoration: underline; font-weight: 700; min-height: 32px; white-space: nowrap; }
 .warn { border: 1.5px solid var(--mark); padding: 10px 12px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -154,8 +155,11 @@ textarea { resize: vertical; min-height: 66px; line-height: 1.35; }
   .region { font-size: 11.5px; letter-spacing: 0.24em; }
   .has-slip .foot, .has-slip .glass, .has-slip .margin { visibility: hidden; }
   .has-slip .head { top: max(16px, env(safe-area-inset-top)); }
-  .has-slip .head h1, .has-slip .head .sample { display: none; }
+  .note { bottom: 146px; }
+  .has-slip .note { top: 12px; bottom: auto; }
 }
+
+.has-slip .head h1 { display: none; }
 @media (min-width: 701px) { .has-slip .do { visibility: hidden; } }
 @media (max-height: 520px) and (min-width: 701px) { .slip { bottom: 12px; max-height: calc(100dvh - 24px); } .head h1 { font-size: 28px; } }
 @media (prefers-reduced-motion: no-preference) {

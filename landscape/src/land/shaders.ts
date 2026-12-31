@@ -22,7 +22,7 @@ void main(){ // the middle is the land; uWide draws the open sea around it
   `${COMMON}
 in vec2 vW; out vec4 o;
 uniform vec3 uSun, uSunC, uShade, uEye, uInk, uMark, uSeaA, uSeaB, uSeaC; uniform vec4 uPick;
-uniform float uTime, uNight, uGhost, uTurn, uPx; uniform vec4 uRing[${RINGS}];
+uniform float uTime, uNight, uGhost, uTurn, uDash; uniform vec4 uRing[${RINGS}];
 const float BED = -0.58;
 float rule(float v, float w){ float f = max(fwidth(v), 1e-5); return 1.0 - smoothstep(w, w + 1.0, abs(fract(v - 0.5) - 0.5) / f); }
 float edge(float v, float w){ float f = max(fwidth(v), 1e-5); return 1.0 - smoothstep(w, w + 1.0, abs(v) / f); }
@@ -33,7 +33,7 @@ void main(){
   float h = in01 ? T.r : BED, unsure = in01 ? T.b : 0.0, sh = in01 ? L.b : 1.0, ao = in01 ? L.a : 1.0;
   vec3 g1 = texture(uGrain, vW * 0.37).rgb, g2 = texture(uGrain, vW * 1.9 + 0.31).rgb, g3 = texture(uGrain, vW * 6.3 + 0.7).rgb;
   vec2 slope = in01 ? L.rg * 2.0 - 1.0 : vec2(0.0);
-  float dash = step(0.0, sin((vW.x * 0.8 + vW.y) * 95.0)); // for a coast nobody has surveyed properly
+  float dash = step(0.0, sin((vW.x * 0.8 + vW.y) * uDash * 1.6)); // for a coast nobody has surveyed properly
 
   // ---- land ----
   float up = smoothstep(0.0, 0.16, h), rec = h / ${RELIEF.toFixed(3)} + ${SEA.toFixed(3)};
@@ -79,7 +79,7 @@ void main(){
   vec3 col = mix(sea, land, smoothstep(-0.7, 0.7, h / fh));
   col = mix(col, mix(vec3(0.10, 0.27, 0.36), vec3(0.72, 0.88, 0.92), uNight), edge(h, 0.45) * 0.85 * seen * float(in01));
   if (uPick.w > 0.0) { float l = length(vW - uPick.xy); col += uSunC * 0.10 * smoothstep(0.55, 0.0, l) * uPick.w * smoothstep(0.0, 0.05, h); }
-  if (uGhost > 0.0 && in01) col = mix(col, uMark, edge(T.g, 0.75) * step(0.0, sin((vW.x + vW.y * 0.8) * 62.0)) * uGhost);
+  if (uGhost > 0.0 && in01) col = mix(col, uMark, edge(T.g, 0.75) * step(0.0, sin((vW.x + vW.y * 0.8) * uDash)) * uGhost);
   o = vec4(col + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 1.0);
 }`,
 ] as const;
@@ -96,7 +96,7 @@ void main(){
   vec2 g = vec2(H(vUv + vec2(uTexel.x, 0)) - H(vUv - vec2(uTexel.x, 0)), H(vUv + vec2(0, uTexel.y)) - H(vUv - vec2(0, uTexel.y))) / (2.0 * cell);
   vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
   vec2 dir = normalize(uSun.xz); float rise = uSun.y / length(uSun.xz);
-  for (int i = 1; i <= 20; i++) { float t = 0.016 * float(i) * (1.0 + float(i) * 0.09); lit = min(lit, 1.0 + 9.0 * (top + rise * t + 0.008 - max(H(vUv + dir * t / uBox.zw), 0.0)) / (t * 3.6 + 0.12)); }
+  for (int i = 1; i <= 20; i++) { float t = 0.016 * float(i) * (1.0 + float(i) * 0.09); lit = min(lit, 1.0 + 9.0 * (top + rise * t + 0.008 - max(H(vUv + dir * t / uBox.zw), 0.0)) / (t * 3.6 + 0.30)); }
   for (int i = 0; i < 8; i++) { float a = float(i) * 2.39996, r = 0.06 + 0.035 * float(i); near += clamp((H(vUv + vec2(cos(a), sin(a)) * r / uBox.zw) - h) / r, 0.0, 1.3); }
   o = vec4(n.xz * 0.5 + 0.5, smoothstep(0.0, 1.0, lit), exp(-near * 0.15));
 }`,

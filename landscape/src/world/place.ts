@@ -22,6 +22,16 @@ const jitter = (n: number, seed: number) => {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
 const near = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
+/** Whether anything stands closer than `d`. Written out because placing a long list asks it millions of times. */
+function crowded(all: Spot[], x: number, y: number, d: number): boolean {
+  for (let i = all.length - 1; i >= 0; i--) {
+    const p = all[i]!;
+    const dx = p.x - x;
+    const dy = p.y - y;
+    if (dx * dx + dy * dy < d * d) return true;
+  }
+  return false;
+}
 
 export function findPlace(taken: Placed[], region: string): Spot {
   const own = taken.filter((p) => p.region === region);
@@ -34,8 +44,7 @@ export function findPlace(taken: Placed[], region: string): Spot {
       const r = 0.13 * Math.sqrt(k);
       const spot = { x: c.x + r * Math.cos(k * TURN), y: c.y + r * Math.sin(k * TURN) };
       if (r - 0.4 > score) break;
-      const gap = Math.min(...own.map((p) => near(p, spot)));
-      if (gap < APART || gap > REACHABLE - 0.06 || others.some((p) => near(p, spot) < CHANNEL)) continue;
+      if (crowded(own, spot.x, spot.y, APART) || !crowded(own, spot.x, spot.y, REACHABLE - 0.06) || crowded(others, spot.x, spot.y, CHANNEL)) continue;
       const s = r + 0.4 * jitter(k, own.length * 31 + taken.length); // a little disorder, so islands are not discs
       if (s < score) [score, best] = [s, spot];
     }
@@ -46,7 +55,7 @@ export function findPlace(taken: Placed[], region: string): Spot {
   for (let k = 1; ; k++) {
     const r = 0.2 * Math.sqrt(k);
     const spot = { x: c.x + r * Math.cos(k * TURN + 0.6), y: c.y + r * Math.sin(k * TURN + 0.6) };
-    if (taken.every((p) => near(p, spot) >= LANDFALL)) return spot;
+    if (!crowded(taken, spot.x, spot.y, LANDFALL)) return spot;
   }
 }
 

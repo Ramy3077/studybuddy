@@ -36,3 +36,22 @@ jobs:
       # Creates the pgvector extension + RLS app role, then applies migrations.
       - run: npm run migrate
       - run: npm test
+
+  # Memory Landscape stands on its own: no database, no secrets, its own lockfile.
+  landscape:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: landscape
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: landscape/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Uses the Chrome that comes with the runner.
+      - run: npm run test:browser
