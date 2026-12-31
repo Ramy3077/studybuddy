@@ -305,9 +305,11 @@ void main(){
 void main(){
   vec2 uv = uvOf(vW.xz); vec4 T = texture(uH, uv); float m = T.b; if (m < 0.02) discard;
   float k = uY / uTopY; vec2 d = vec2(uTime * 0.013, uTime * 0.004) * (0.5 + k);
-  vec3 a3 = texture(uN, vW.xz * 0.26 + d + k * 0.21).rgb; float a = a3.r, b = texture(uN, vW.xz * 0.85 - d * 1.7 + k * 0.45 + (a3.gb - 0.5) * 0.22).r;
+  vec3 a3 = texture(uN, vW.xz * 0.26 + d + k * 0.21).rgb; float a = a3.r, thin = 0.80 - m * 0.75 + k * 0.24;
+  if (a * 0.62 + 0.38 + m * 0.25 <= thin) discard; // clear air whatever the finer noise says: most of the upper layers
+  float b = texture(uN, vW.xz * 0.85 - d * 1.7 + k * 0.45 + (a3.gb - 0.5) * 0.22).r;
   float n = a * 0.62 + b * 0.38;
-  float dens = smoothstep(0.80 - m * 0.75 + k * 0.24, 1.10 - m * 0.50 + k * 0.18, n + m * 0.25);
+  float dens = smoothstep(thin, 1.10 - m * 0.50 + k * 0.18, n + m * 0.25); if (dens <= 0.0) discard;
   float soft = smoothstep(0.0, 0.12, uY - T.r); vec2 e = smoothstep(vec2(0.0), vec2(0.10), uv) * smoothstep(vec2(0.0), vec2(0.10), 1.0 - uv);
   float al = dens * soft * e.x * e.y * (0.16 + 0.25 * m);
   float lit = clamp(0.5 + (dot(a3.gb - 0.5, normalize(uSun.xz)) * 1.6) + (b - 0.5) * 0.5, 0.0, 1.0); // folds catch the light on one side
@@ -327,6 +329,10 @@ function invert(m) {
   for (let i = 0; i < 4; i++) { let p = i; for (let r = i; r < 4; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r; [a[i], a[p]] = [a[p], a[i]]; const d = a[i][i]; a[i] = a[i].map((v) => v / d); for (let r = 0; r < 4; r++) if (r !== i) { const f = a[r][i]; a[r] = a[r].map((v, c) => v - f * a[i][c]); } }
   const o = new Float32Array(16); for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) o[c * 4 + r] = a[r][4 + c]; return o;
 }
+/** How hard the device is finding it, after a frame that took gap ms. Past 12, draw fewer pixels. A very slow one gets there in a few frames; a pause of a second or more is not a frame. */
+function strain(slow, gap) { return gap >= 1000 ? slow : gap > 60 ? slow + 5 : gap > 26 ? slow + 1 : gap < 20 ? Math.max(0, slow - 0.5) : slow; }
+let paceFound = 1; // what this device managed last time, so coming back does not start slow again
+
 class LandView {
   /** onFrame runs after every drawn frame, so labels can follow. Throws when WebGL2 is missing. */
   constructor(canvas, { onFrame = () => {}, still = false } = {}) {
@@ -334,7 +340,7 @@ class LandView {
     this.cam = { yaw: 0, pitch: TILT, zoom: 1, fx: 0, fz: 0 }; this.goal = { ...this.cam }; this.speed = { yaw: 0, pitch: 0, zoom: 0, fx: 0, fz: 0 };
     this.trip = null; this.lift = 1; this.spin = 0; this.surge = 0; this.rises = [];
     this.est = 0; this.sunAt = 1; this.dark = true; this.pick = null; this.ghostOn = 0;
-    this.time = 40; this.alive = 0; this.raf = 0; this.last = 0; this.scale = still || !window.matchMedia('(pointer: coarse)').matches ? 1 : 0.8; this.slow = 0; this.frames = 0; this.visible = true;
+    this.time = 40; this.alive = 0; this.raf = 0; this.last = 0; this.scale = still || !window.matchMedia('(pointer: coarse)').matches ? 1 : 0.8; if (!still) this.scale = Math.min(this.scale, paceFound); this.slow = 0; this.frames = 0; this.visible = true;
     this.start();
     this.lost = (e) => { e.preventDefault(); this.gl = null; cancelAnimationFrame(this.raf); this.raf = 0; };
     this.back = () => { this.ground = this.sheet = this.woods = this.flock = null; this.start(); if (this.field) this.setField(this.field); this.wake(); };
@@ -402,7 +408,8 @@ class LandView {
     const gl = this.gl; this.field = field; if (!gl) return;
     if (this.ground) { gl.deleteVertexArray(this.ground.vao); gl.deleteBuffer(this.ground.b); gl.deleteBuffer(this.ground.e); }
     const nx = Math.min(210, field.nx), nz = Math.min(210, field.nz), v = [], ix = [];
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) { v.push(i / (nx - 1), j / (nz - 1)); if (i < nx - 1 && j < nz - 1) { const o = j * nx + i; ix.push(o, o + nx, o + 1, o + 1, o + nx, o + nx + 1); } }
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) v.push(i / (nx - 1), j / (nz - 1));
+    for (let j = nz - 2; j >= 0; j--) for (let i = 0; i < nx - 1; i++) { const o = j * nx + i; ix.push(o, o + nx, o + 1, o + 1, o + nx, o + nx + 1); } // nearest row first, so ground behind a hill is never coloured in
     this.ground = this.mesh(v, ix);
     this.settleLife(field);
     this.sheet = this.sheet || this.mesh([0, 0, 1, 0, 0, 1, 1, 1], [0, 1, 2, 2, 1, 3]);
@@ -445,7 +452,7 @@ class LandView {
     }
     if (this.alive > 0) { this.time += dt * Math.min(1, this.alive / 2.5); this.alive = Math.max(0, this.alive - dt); moving = true; }
     // Too slow for this device: fewer pixels, not fewer frames. Judged only between back-to-back frames.
-    if (gap > 26 && gap < 400 && this.streak > 3) { if (++this.slow > 12 && this.scale > 0.5) { this.scale *= 0.8; this.slow = 0; } } else if (gap < 20) this.slow = Math.max(0, this.slow - 0.5);
+    if (this.streak > 3) { this.slow = strain(this.slow, gap); if (this.slow > 12 && this.scale > 0.5) { this.scale *= 0.8; this.slow = 0; if (!this.still) paceFound = this.scale; } }
     this.render();
     if (this.onStep && this.onStep(dt)) moving = true;
     this.streak = moving ? (this.streak || 0) + 1 : 0;
