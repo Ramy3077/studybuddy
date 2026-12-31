@@ -92,14 +92,14 @@ ten-question set if its first question was still loading. That affected "Revise 
 
 ## Evidence
 
-- 140 tests pass, 32 of them for this feature: own answers only, places cannot be written by students, access rules, no answers
+- 143 tests pass, 35 of them for this feature: own answers only, places cannot be written by students, access rules, no answers
   leaked, same figures as the Exam page, stable layout, best plan checked by brute force, summit height equals estimate,
   the return from revising never passes the new estimate, trees and birds only above the green line.
 - Driven in headless Chromium at 390 and 1440 px, dark and light: scrub, play, tap, drag, revise and return, reduced
   motion, list, no WebGL, no answers, no exam date, exam today, 1 topic, 40 topics, lost graphics context.
 - Idle: the frame counter stops and no frame is scheduled. With reduced motion it draws 3 frames in all.
-- Drawing in software at 390 px: about 134 ms a frame, against about 100 before, for a stage 20% larger. Phones start at
-  0.8 of that resolution while moving. This compares the two versions; it does not predict a phone.
+- Drawing in software at 390 px: 219 ms a frame against 194 for the version before, on the same machine, for a stage 20% larger. It was 252 before nearer ground was drawn first and clear air skipped. Phones start at
+  0.8 of full resolution while moving; when frames are late it steps down to 0.41 within about a dozen frames, and the next visit starts there. At rest it is always sharp. This compares versions; it does not predict a phone.
 - Before the second pass: script time per frame at 390 px while the land is moving, with the processor slowed 4 times: about 5 ms. Working out
   the ground plan is a one-off of about 0.4 to 0.5 s at the same setting, then kept.
 - Demo module: `/api/landscape` answers in about 80 ms with 21 KB.
@@ -111,7 +111,7 @@ ten-question set if its first question was still loading. That affected "Revise 
 - The memory model is unvalidated, so the landscape is only as true as it is.
 - A miss followed by the explanation counts as relearning, so land can rise after a wrong answer. The screen says so.
 - "Since last time" is remembered in the browser, so it does not follow you to another device.
-- At 40 topics on a phone the buttons cover some pins until the map is moved.
+- At 40 topics on a phone the buttons cover no pins at first, but most names stay hidden until a pin is tapped or the map is brought closer.
 - The bead's vibration and its feel under a thumb could not be tried without a phone.
 - The shared demo login starts with no answers, so it opens on mist. The guest button has the full history.
 
