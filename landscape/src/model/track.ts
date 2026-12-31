@@ -1,6 +1,6 @@
 // Asks the memory model the same question at many dates. Nothing here changes the model.
 import type { Thing, Visit } from '../world/types.js';
-import { fitMemory, recallAt, type Memory, type Review } from './memory.js';
+import { fitMemory, recallAt, recallIfRevised, type Memory, type Review } from './memory.js';
 
 export const DAY = 86_400_000;
 /** The forecast looks this far ahead. */
@@ -17,6 +17,8 @@ export const ROUND = 6;
 export const SUNK = 4;
 /** How many days ahead a round looks for more than those days can hold. */
 const LOOK_AHEAD = 3;
+/** A visit to what is wearing down is judged by what it does to recall two weeks from now. */
+const HORIZON = 14 * DAY;
 /** A very long history is thinned to this many snapshots. */
 const MAX_SNAPSHOTS = 40;
 
@@ -115,7 +117,7 @@ export interface Round {
 
 /**
  * Which things to visit today. Most of a round goes to what is under water, because that is what a person sees they
- * have lost, and the rest to what is nearest to going under. If the next days will ask for more than they can hold,
+ * have lost, and the rest to what is wearing down and gains most by it. If the next days will ask for more than they can hold,
  * as they do after a long list was written down at once, some of it is visited early.
  */
 export function planRound(things: Thing[], now: number): Round {
@@ -129,7 +131,9 @@ export function planRound(things: Thing[], now: number): Round {
   const due = all.filter((x) => x.rested && x.p < FIRM);
   // Longest unseen first, so that each of them gets its turn however many there are.
   const under = due.filter((x) => x.p < SEA).sort((a, b) => a.seen - b.seen || lowest(a, b));
-  const low = due.filter((x) => x.p >= SEA).sort(lowest);
+  // Where a visit does most good, which is seldom the lowest: what was missed yesterday is low, and likely to be missed again.
+  const gain = (x: Item) => recallIfRevised(x.m, now, now + HORIZON) - recallAt(x.m, now + HORIZON).mean;
+  const low = due.filter((x) => x.p >= SEA).map((x) => ({ x, by: gain(x) })).sort((a, b) => b.by - a.by || lowest(a.x, b.x)).map(({ x }) => x);
 
   const visited = all.filter((x) => x.t.visits.length && !x.rested).length;
   const done = visited >= ROUND;

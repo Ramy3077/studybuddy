@@ -35,15 +35,24 @@ The button says how many of each kind, and the round takes them in this order:
 
 1. **Under water**: four of the six places, or more if little is wearing down. It is what you can see you have lost. The one you
    have not looked at for longest goes first, so each gets its turn however many there are.
-2. **Wearing down**: the other places, the lowest first, because it is the next to go under. If little is under water, these fill the round.
+2. **Wearing down**: the other places, first where a visit raises expected recall two weeks from now the most. That is seldom the
+   lowest: what you missed yesterday is low, and likely to be missed again. If little is under water, these fill the round.
 3. **About to wear down**: only if the next three days would ask for more than six a day. A list written down at once would all
    fall due on its second day; this starts a day early, six at a time.
 
-Until this changed, visits went where they raised expected recall two weeks from now the most. A thing you missed gains least by
-that measure, so what had sunk was hardly ever offered. Over a simulated two weeks of 20 things with four days away, averaged over
-40 invented memories, the new order leaves far less under water, for about the same recall a week later. It has a price: in a run where
-six things never stick, recall a week later came out at 53% instead of 58%, because visits go to those six rather than to what holds
-easily, and the first round after some days away can be mostly misses.
+Visits first went by that gain alone. A thing you missed gains least, so what had sunk was hardly ever offered. Filling the other places
+with the lowest things instead cost recall, because the same few hard things came back day after day. The mix was compared with that in
+simulations of 20 things over two weeks with four days away, 300 invented learners each:
+
+| | Lowest first | Now |
+|---|---|---|
+| Still recalled a week later | 41% | 44% |
+| Misses in the first round back, of six | 4.2 | 4.0 |
+| First rounds back with nothing right | 12% | 7% |
+| Under water at the end | 0.1 | 0.5 |
+
+If a third of the things never stick, recall goes from 24% to 28% and empty rounds from 39% to 15%, but five things are under water at the end
+instead of one. They are still offered, four a day. The first round after some days away remains mostly misses. These are simulations, not people.
 
 The order only chooses what to ask; the memory model is the same.
 
